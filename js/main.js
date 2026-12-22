@@ -3,6 +3,7 @@ import { Session } from './session.js';
 import { ArShoot } from './modes/arshoot.js';
 import { DunkMode } from './modes/dunk.js';
 import { RealHoop } from './modes/realhoop.js';
+import { ThreeMode } from './modes/three.js';
 import { DUNKS } from './logic/dunk.js';
 import { DISTANCES, LEVELS } from './logic/shot.js';
 import { dunkScene, SCENE_TIME } from './dunkscene.js';
@@ -44,6 +45,7 @@ const OPT = {
 function fields() {
   const rec = Recorder.supported ? ['record'] : [];
   if (open === 'dunk') return ['facing', ...rec];
+  if (open === 'three') return ['time', 'level', 'facing', ...rec];
   const kind = open === 'pk' ? set.pk : set.hoop;
   const head = [open === 'pk' ? 'pk' : 'hoop'];
   if (kind === 'real') return [...head, 'time', 'realFacing', ...rec];
@@ -51,7 +53,7 @@ function fields() {
   return [...head, 'distance', 'level', 'time', 'facing', ...rec];
 }
 function renderSetup() {
-  $('setupTitle').textContent = { shoot: '投籃練習', pk: '和人 PK', dunk: '各種灌籃' }[open];
+  $('setupTitle').textContent = { shoot: '投籃練習', pk: '和人 PK', three: '3 對 3 鬥牛', dunk: '各種灌籃' }[open];
   let html = '';
   if (open === 'pk') html += `<fieldset><legend>誰和誰比</legend><div class="names">${set.names.map((n, i) => `<input id="name${i}" maxlength="8" aria-label="第 ${i + 1} 位名字" value="${esc(n)}">`).join('')}</div></fieldset>`;
   if (open === 'dunk') {
@@ -59,11 +61,11 @@ function renderSetup() {
     html += `<div class="dunks">${all.map(([k, d]) => `<button data-dunk="${k}" aria-pressed="${set.dunk === k}"><canvas data-move="${k}"></canvas><b>${d.name}</b><small>${d.how}</small></button>`).join('')}</div>`;
   }
   html += fields().map((f) => `<fieldset><legend>${OPT[f][0]}</legend><div class="opts">${OPT[f][1].map(([v, n, s]) => {
-    if (f === 'time' && v === 0 && open === 'pk') return '';
+    if (f === 'time' && v === 0 && open !== 'shoot') return '';
     return `<button data-set="${f}" data-value='${JSON.stringify(v)}' aria-pressed="${set[f] === v}">${n}${s ? `<small>${s}</small>` : ''}</button>`;
   }).join('')}</div></fieldset>`).join('');
   $('setupBody').innerHTML = html;
-  const real = (open === 'pk' ? set.pk : set.hoop) === 'real' && open !== 'dunk';
+  const real = (open === 'pk' ? set.pk : set.hoop) === 'real' && open !== 'dunk' && open !== 'three';
   $('demo').hidden = real;
   $('stageTip').hidden = real;
 }
@@ -82,7 +84,7 @@ $('setupBody').addEventListener('input', (e) => {
 });
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => {
   open = b.dataset.open;
-  if (open === 'pk' && !set.time) set.time = 60;
+  if (open !== 'shoot' && !set.time) set.time = 60;
   renderSetup(); show('setup');
 };
 for (const b of document.querySelectorAll('[data-home]')) b.onclick = home;
@@ -90,6 +92,7 @@ function home() {
   const made = data.log.reduce((a, s) => a + s.made, 0), bits = [];
   if (made) bits.push(`累計投進 ${made} 球`);
   if (data.bestStreak) bits.push(`最多連進 ${data.bestStreak} 球`);
+  if (data.wins) bits.push(`3 對 3 贏了 ${data.wins} 場`);
   if (data.bestDunk) bits.push(`灌籃最高 ${data.bestDunk} 分`);
   $('records').textContent = bits.join('，');
   clearVideo(); show('home');
@@ -99,6 +102,7 @@ function home() {
 function plan() {
   const names = open === 'pk' ? set.names : ['你'];
   const kind = open === 'dunk' ? 'dunk' : open === 'pk' ? set.pk : set.hoop;
+  if (open === 'three') return { mode: () => new ThreeMode({ level: set.level }), players: 1, cutout: true, facing: set.facing, seconds: set.time, turns: false, names };
   const ar = { distance: set.distance, level: set.level, names };
   if (kind === 'dunk') return { mode: () => new DunkMode({ target: open === 'dunk' && set.dunk !== 'free' ? set.dunk : null, names, contest: open === 'pk' }), players: 1, cutout: true, facing: set.facing, seconds: 0, turns: open === 'pk', names };
   if (kind === 'real') return { real: true, mode: () => new RealHoop({ rim: set.rim, color: set.color, names, turns: open === 'pk' }), players: 0, facing: set.realFacing, seconds: set.time, turns: open === 'pk', names };
@@ -133,7 +137,7 @@ async function begin(demo) {
     return explain(e);
   }
   const mode = p.mode();
-  if (demo) source.next = mode.simMove?.bind(mode);
+  if (demo) { source.next = mode.simMove?.bind(mode); source.script = mode.simPose?.bind(mode) ?? null; }
   $('mute').hidden = false;
   $('mute').textContent = sound.on ? '關聲音' : '開聲音';
   session = new Session({
@@ -232,11 +236,12 @@ function clearVideo() {
 }
 function finish(sum, video, demo) {
   const pk = sum.cards.length === 2, [a, b] = sum.cards;
-  $('resTitle').textContent = (demo ? '示範：' : '') + (pk ? (a.score === b.score ? '平手，再來一場' : `${(a.score > b.score ? a : b).name} 贏了`) : sum.kind === 'dunk' ? '灌籃成績' : '投籃成績');
+  $('resTitle').textContent = (demo ? '示範：' : '') + (sum.kind === 'three' ? (a.score === b.score ? '平手，再來一場' : a.score > b.score ? '你們贏了' : '對手贏了') : pk ? (a.score === b.score ? '平手，再來一場' : `${(a.score > b.score ? a : b).name} 贏了`) : sum.kind === 'dunk' ? '灌籃成績' : '投籃成績');
   const pct = (c) => (c.shots ? `${Math.round(c.made / c.shots * 100)}%` : '－');
   const dl = (rows) => `<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   $('resBody').innerHTML = `<div class="pair">${sum.cards.map((c) => {
     const head = pk ? `<h3>${esc(c.name)}</h3>` : '';
+    if (sum.kind === 'three') return `<div class="card">${head}<div class="big">${c.score}<small>分</small></div>${c.me ? dl([['你得分', c.me.pts], ['灌籃', c.me.dunks], ['投籃', `${c.me.made}/${c.me.shots}`], ['過人', c.me.beat], ['火鍋', c.me.blocks], ['籃板', c.me.boards]]) : ''}</div>`;
     if (sum.kind === 'dunk') {
       const big = pk ? `${c.score}<small>分</small>` : `${c.best}<small>最高分，滿分 50</small>`;
       return `<div class="card">${head}<div class="big">${big}</div>${c.dunks.length ? `<p>${c.dunks.slice(-8).map((d) => `${DUNKS[d.kind].name} ${d.total}`).join('、')}</p>` : '<p>這次還沒有灌進。手舉過頭之後要用力往下扣。</p>'}</div>`;
@@ -246,7 +251,8 @@ function finish(sum, video, demo) {
     return `<div class="card">${head}<div class="big">${sum.kind === 'real' ? c.made : c.score}<small>${sum.kind === 'real' ? '球' : '分'}</small></div>${dl([['命中率', pct(c)], ['最多連進', c.best], third])}${tip}</div>`;
   }).join('')}</div>`;
   if (!demo) {
-    if (sum.kind === 'dunk') data.bestDunk = Math.max(data.bestDunk, ...sum.cards.map((c) => c.best));
+    if (sum.kind === 'three') { if (a.score > b.score) data.wins = (data.wins ?? 0) + 1; }
+    else if (sum.kind === 'dunk') data.bestDunk = Math.max(data.bestDunk, ...sum.cards.map((c) => c.best));
     else {
       data.bestStreak = Math.max(data.bestStreak, ...sum.cards.map((c) => c.best));
       data.log.push({ at: Date.now(), kind: sum.kind, made: sum.cards.reduce((n, c) => n + c.made, 0), shots: sum.cards.reduce((n, c) => n + c.shots, 0) });

@@ -195,7 +195,7 @@ export class CameraSource {
 
 /** Puppet players in place of a camera: lets anyone see the game before trying it. */
 export class SimSource {
-  constructor() { this.poses = []; this.live = false; this.mirror = true; this.cost = 0; this.last = 0; this.next = null; }
+  constructor() { this.poses = []; this.live = false; this.mirror = true; this.cost = 0; this.last = 0; this.next = null; this.script = null; }
   async open() {}
   async configure({ players, cutout }) { this.players = players; this.dunk = cutout; this.runs = []; }
   layout(W, H) { this.W = W; this.H = H; this.bg = null; }
@@ -204,6 +204,12 @@ export class SimSource {
     this.last = t;
     const T = Math.min(this.H * 0.2, this.W * 0.16), y = this.H * 0.95 - T * 1.7;
     this.poses = [];
+    this.T = T;
+    if (this.script) {
+      const { q, dx } = this.script(t);
+      this.poses.push(pose(q, { x: this.W * 0.5 + dx * T, y, T }));
+      return true;
+    }
     for (let i = 0; i < this.players; i++) {
       const r = this.runs[i] ??= { t0: t + 1 + i * 1.3, len: 0, move: 'one', power: 1, lean: 0 };
       if (t - r.t0 > r.len) {
@@ -218,7 +224,6 @@ export class SimSource {
       const x = this.players === 2 ? this.W * (i ? 0.8 : 0.2) : this.W * (this.dunk ? 0.42 : 0.3);
       this.poses.push(pose(q, { x, y, T }));
     }
-    this.T = T;
     return true;
   }
   drawScene(g) {

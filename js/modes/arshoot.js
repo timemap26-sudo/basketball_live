@@ -1,4 +1,5 @@
 import { J, clamp, lerp } from '../logic/geometry.js';
+import { Handler, Bounce } from '../logic/handle.js';
 import { ShotDetector, calibrate, resolveShot, formScore, DISTANCES, LEVELS } from '../logic/shot.js';
 import { C, NUM, drawBall, drawHoop, drawArm, text, plate } from '../draw.js';
 import { drawClock, drawScore } from '../session.js';
@@ -23,7 +24,7 @@ export class ArShoot {
   begin(turn) {
     this.turn = turn;
     this.balls = [];
-    this.arms = Array.from({ length: this.players }, () => ({ det: new ShotDetector(), ref: null, last: null, form: null }));
+    this.arms = Array.from({ length: this.players }, () => ({ det: new ShotDetector(), handler: new Handler(), bounce: new Bounce(), ref: null, last: null, form: null }));
     this.fx = { sway: 0, flash: 0, note: null };
     this.lit = null;
   }
@@ -52,7 +53,8 @@ export class ArShoot {
       if (!p) { this.arms[i].p = null; return; }
       const a = this.arms[i];
       a.p = p;
-      const e = a.det.update(p, t);
+      const e = a.det.update(p, t), d = a.handler.update(p, t);
+      if (d && a.det.state === 'ready') a.bounce.push(d.hand, t);
       if (!e || !live) return;
       if (e.type === 'release') this.release(e, i, t);
       else if (a.last) {
@@ -70,6 +72,7 @@ export class ArShoot {
 
   release(e, i, t) {
     const a = this.arms[i], h = this.hoop();
+    a.bounce.stop();
     a.last = e;
     const first = !a.ref;
     a.ref ??= calibrate(e);
@@ -144,7 +147,13 @@ export class ArShoot {
       g.globalAlpha = 1;
       drawBall(g, b.x, b.y, r, b.rot);
     }
-    this.arms.forEach((a) => { if (a.p && a.det.ball && a.det.state === 'ready') drawBall(g, a.det.ball.x, a.det.ball.y, a.det.T * 0.24); });
+    this.arms.forEach((a) => {
+      if (!a.p || !a.det.ball || a.det.state !== 'ready') return;
+      const r = a.det.T * 0.24, wrist = (k) => { const q = a.p[k === 'R' ? J.wrR : J.wrL]; return { x: q.x, y: q.y + r * 0.6 }; };
+      const ground = Math.min(H - r, Math.max(a.p[J.anL].y, a.p[J.anR].y) + r * 0.3);
+      const b = a.bounce.at(t, wrist, ground, () => play('bounce')) ?? a.det.ball;
+      drawBall(g, b.x, b.y, r, b === a.det.ball ? 0 : t * 5);
+    });
 
     const n = this.fx.note;
     if (n && t - n.t < 1.3) {

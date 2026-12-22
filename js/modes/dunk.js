@@ -1,5 +1,6 @@
 import { J, ARM, body, clamp, lerp, smooth, mid } from '../logic/geometry.js';
 import { DunkDetector, DUNKS, SLAM_DROP, judge } from '../logic/dunk.js';
+import { Handler, Bounce } from '../logic/handle.js';
 import { dunkScene, SCENE_TIME } from '../dunkscene.js';
 import { C, NUM, drawBall, drawSideHoop, paintArena, text, plate } from '../draw.js';
 import { drawScore } from '../session.js';
@@ -28,6 +29,7 @@ export class DunkMode {
   begin(turn) {
     this.turn = turn;
     this.det = new DunkDetector();
+    this.handler = new Handler(); this.bounce = new Bounce();
     this.px = (this.W ?? 0) * HOME; this.fly = 0; this.vy = 0; this.cam = { z: 1, x: 0, y: 0 };
     this.combo = 0; this.lastDunk = -9; this.fx = {}; this.dust = []; this.trail = []; this.flight = null;
     this.ball = null; this.show = null; this.slamAt = -9; this.p = null; this.live = false; this.foot = null; this.midX = null;
@@ -43,6 +45,8 @@ export class DunkMode {
   /** Torso length everyone is drawn at, however far they stand. A torso is about 50 cm, a rim 45. */
   get T() { return Math.min(this.H * 0.115, this.W * 0.13); }
   get floor() { return this.H * 0.93; }
+  /** Where the player walks back to after landing. */
+  get homeX() { return this.W * HOME; }
   get k() { return this.cut ? clamp(this.T / (this.det.T || this.T), 0.3, 2.2) : 1; }
 
   rim() {
@@ -69,6 +73,14 @@ export class DunkMode {
     return { x: q[a.wr].x + (q[a.wr].x - q[a.el].x) * 0.38, y: q[a.wr].y + (q[a.wr].y - q[a.el].y) * 0.38 };
   }
 
+  /** The ball in play: bouncing under a hand, or carried. */
+  held(t) {
+    if (this.flight) this.bounce.stop();
+    const r = 0.25 * (this.cut ? this.T : this.det.T || this.T);
+    const ground = this.cut ? this.floor - r : Math.min(this.H - r, (this.foot ?? this.H) - r);
+    return this.bounce.at(t, (side) => this.view(this.hand(side)), ground, () => play('bounce')) ?? this.view(this.hand());
+  }
+
   update(t, dt, people, fresh, live) {
     const src = this.session.source;
     // Slow iPad: keep the camera background instead of cutting the player out.
@@ -77,6 +89,8 @@ export class DunkMode {
       this.p = people[0]; this.seen = t;
       const e = this.det.update(this.p, t);
       this.measure();
+      const d = this.handler.update(this.p, t);
+      if (d && !this.flight && !this.ball) this.bounce.push(d.hand, t);
       if (live) this.on(e, t);
     }
     if (t - (this.seen ?? t) > 1) this.p = null;
@@ -139,7 +153,7 @@ export class DunkMode {
       if (this.fly > 0) {
         this.vy += this.H * 3 * dt; this.fly -= this.vy * dt;
         if (this.fly <= 0) { this.fly = 0; this.landedAt = t; this.puff(this.px); play('bounce'); }
-      } else if (t - (this.landedAt ?? -9) > 0.15) this.px = lerp(this.px, this.W * HOME, 1 - Math.exp(-dt * 6)); // straight back for the next one
+      } else if (t - (this.landedAt ?? -9) > 0.15) this.px = lerp(this.px, this.homeX, 1 - Math.exp(-dt * 6)); // straight back for the next one
     }
     this.frameUp(dt);
   }
@@ -189,7 +203,7 @@ export class DunkMode {
 
   on(e, t) {
     if (!e) return;
-    if (e.type === 'takeoff') { this.ball = null; this.flight = { t, x: this.px, y: this.fly }; this.vy = 0; this.puff(this.px); play('throw'); }
+    if (e.type === 'takeoff') { this.ball = null; this.bounce.stop(); this.flight = { t, x: this.px, y: this.fly }; this.vy = 0; this.puff(this.px); play('throw'); }
     if (e.type === 'slam') {
       const side = this.reach(), at = this.view(this.hand(side));
       const h = this.rim(), v = e.speed * this.det.T * this.k, dur = clamp(Math.max((h.y - at.y) / v, Math.abs(h.x - at.x) / (7 * h.w)), 0.02, 0.09);
@@ -246,7 +260,7 @@ export class DunkMode {
       g.save(); g.translate(v.x, v.y); g.scale(this.k, this.k); src.drawPlayer(g); g.restore();
     }
     if (this.p && !this.ball) {
-      const b = this.view(this.hand()), r = 0.25 * (cut ? T : this.det.T || T);
+      const b = this.held(t), r = 0.25 * (cut ? T : this.det.T || T);
       this.trail.forEach((q) => { g.globalAlpha = 0.3 * (1 - (t - q.t) / 0.16); g.fillStyle = C.ball; g.beginPath(); g.arc(q.x, q.y, r * 0.85, 0, 7); g.fill(); });
       g.globalAlpha = 1;
       drawBall(g, b.x, b.y, r, t * 2);
