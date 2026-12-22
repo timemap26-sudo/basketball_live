@@ -1,14 +1,15 @@
 import { J, ARM, body, clamp, lerp, smooth, mid } from '../logic/geometry.js';
-import { DunkDetector, DUNKS, judge } from '../logic/dunk.js';
+import { DunkDetector, DUNKS, SLAM_DROP, judge } from '../logic/dunk.js';
 import { dunkScene, SCENE_TIME } from '../dunkscene.js';
 import { C, NUM, drawBall, drawSideHoop, paintArena, text, plate } from '../draw.js';
 import { drawScore } from '../session.js';
 import { play } from '../audio.js';
 
 const ROUND = 3;          // dunks per player in a contest
-const TAPE = 42, TAPE_FPS = 24;
-const REPLAY = 3.6, SLOW = 0.36;
-const HOME = 0.27, RISE = 0.3, HANG = 0.42; // start spot, seconds up to the rim, seconds holding it
+const TAPE = 34, TAPE_FPS = 20;
+const SHOW = 3.4, SLOW = 0.36; // seconds the score and the replay window stay up; play goes on meanwhile
+const ZOOM = 1.08;
+const HOME = 0.27, RISE = 0.24, HANG = 0.42; // start spot, seconds up to the rim, seconds holding it
 
 /** The player's own picture is lifted off the floor and carried to the rim. */
 export class DunkMode {
@@ -22,18 +23,18 @@ export class DunkMode {
     this.simNext = 0;
   }
 
-  layout(W, H) { this.W = W; this.H = H; this.arena = null; this.tape = null; this.px = W * HOME; }
+  layout(W, H) { this.W = W; this.H = H; this.arena = null; this.tapes = null; this.px = W * HOME; }
 
   begin(turn) {
     this.turn = turn;
     this.det = new DunkDetector();
     this.px = (this.W ?? 0) * HOME; this.fly = 0; this.vy = 0; this.cam = { z: 1, x: 0, y: 0 };
-    this.fx = {}; this.dust = []; this.trail = []; this.flight = null;
+    this.combo = 0; this.lastDunk = -9; this.fx = {}; this.dust = []; this.trail = []; this.flight = null;
     this.ball = null; this.show = null; this.slamAt = -9; this.p = null; this.live = false; this.foot = null; this.midX = null;
   }
   go() { this.det.reset(); this.live = true; }
   get card() { return this.cards[this.contest ? this.turn : 0]; }
-  over(t) { return this.contest && this.card.dunks.length >= ROUND && this.show && t - this.show.t > REPLAY + 2.4; }
+  over(t) { return this.contest && this.card.dunks.length >= ROUND && this.show && t - this.show.t > SHOW - 0.2; }
 
   /** For the no-camera demo. */
   simMove() { const k = Object.keys(DUNKS); return this.target ?? k[this.simNext++ % k.length]; }
@@ -49,7 +50,7 @@ export class DunkMode {
     if (this.cut || !this.p) return { x: W * 0.63, y: this.floor - 5.4 * T, w: T };
     // Camera picture as background: the hoop hangs over the player and comes down to the hand.
     const b = body(this.p), D = this.det.T || b.T, a = this.near ?? 0, h = this.hand();
-    return { x: lerp(b.sh.x + 1.5 * D, h.x, a), y: lerp(Math.max(b.sh.y - 2.1 * D, D * 2.2), b.sh.y - 0.72 * D, a), w: D };
+    return { x: lerp(b.sh.x + 1.5 * D, h.x, a), y: lerp(Math.max(b.sh.y - 2.1 * D, D * 2.2), b.sh.y - ((this.flight?.reach ?? 1.25) - SLAM_DROP - 0.05) * D, a), w: D };
   }
 
   /** Stage → arena: same size for everyone, feet on the arena floor, then lifted by the flight. */
@@ -76,7 +77,7 @@ export class DunkMode {
       this.p = people[0]; this.seen = t;
       const e = this.det.update(this.p, t);
       this.measure();
-      if (live && !(this.show && t - this.show.t < REPLAY)) this.on(e, t);
+      if (live) this.on(e, t);
     }
     if (t - (this.seen ?? t) > 1) this.p = null;
     this.move(t, dt);
@@ -85,12 +86,13 @@ export class DunkMode {
     const since = t - this.slamAt;
     this.fx = {
       bend: since < HANG ? 0.34 * smooth(since / 0.07) : 0.3 * Math.exp(-(since - HANG) * 5) * Math.cos((since - HANG) * 34),
-      rattle: Math.sin(since * 46) * Math.exp(-since * 4), sway: Math.sin(since * 13) * 1.3 * Math.exp(-since * 2.4),
-      flash: Math.exp(-since * 5), floor: this.cut ? this.floor : null,
+      rattle: since < 0 ? 0 : Math.sin(since * 46) * Math.exp(-since * 4), sway: since < 0 ? 0 : Math.sin(since * 13) * 1.3 * Math.exp(-since * 2.4),
+      flash: since < 0 ? 0 : Math.exp(-since * 5), floor: this.cut ? this.floor : null,
     };
     for (const d of this.dust) { d.x += d.vx * dt; d.y += d.vy * dt; d.a -= dt * 1.7; }
     this.dust = this.dust.filter((d) => d.a > 0);
-    if (this.show && t - this.show.t > REPLAY + 2.6) { this.show = null; this.ball = null; }
+    if (this.show && t - this.show.t > SHOW) this.show = null;
+    if (this.ball && since > 1) this.ball = null; // the next ball is already in hand
   }
 
   /** Standing position and foot line, learned while on the ground. */
@@ -105,22 +107,30 @@ export class DunkMode {
 
   move(t, dt) {
     const { T, k } = this, since = t - this.slamAt, f = this.flight;
-    this.near = lerp(this.near ?? 0, f ? 1 : 0, 1 - Math.exp(-dt * (f ? 12 : 5)));
+    if (f && !f.slam && this.p) {
+      // Bring the ball itself to the rim, not a guessed arm: its highest point sits SLAM_DROP above
+      // the ring, so the moment the slam is called is the moment the ball gets there.
+      const side = this.reach(), up = (this.p[ARM[side].sh].y - this.hand(side).y) / (this.det.T || T);
+      f.top = Math.max(f.top ?? 0, up);
+      f.reach = lerp(f.reach ?? 1.25, f.top > 0.6 ? clamp(f.top, 0.75, 1.6) : 1.25, 1 - Math.exp(-dt * 12));
+    }
+    this.near = lerp(this.near ?? 0, f ? 1 : 0, 1 - Math.exp(-dt * (f ? 20 : 5)));
     if (f && this.p && this.cut) {
       const rim = this.rim(), a = ARM[f.hand ?? this.reach()], sh = this.p[a.sh], wr = this.p[a.wr], D = this.det.T;
-      const lean = wr.y < sh.y ? clamp(wr.x - sh.x, -0.1 * D, 0.6 * D) : 0.1 * D;
+      const ball = this.hand(f.hand ?? this.reach());
+      const lean = ball.y < sh.y ? clamp(ball.x - sh.x, -0.45 * D, 0.75 * D) : 0.1 * D;
       const toX = rim.x - (sh.x + lean - this.midX) * k;                     // hand over the ring
       const base = this.floor + (sh.y - this.foot) * k;
-      const toY = Math.max(0, base - 1.12 * T - (rim.y - 0.42 * T));          // a raised hand clears it by a ball
+      const toY = Math.max(0, base - (f.reach ?? 1.25) * T - (rim.y - (SLAM_DROP + 0.05) * T));
       if (!f.slam) {
-        const u = clamp((t - f.t) / RISE, 0, 1), up = 1 - (1 - u) ** 2;       // slows toward the top, as gravity makes it
-        this.px = lerp(f.x, toX, u); this.fly = toY * up - Math.max(0, t - f.t - RISE - 0.35) * T * 0.35;
+        const u = clamp((t - f.t) / RISE, 0, 1), rise = 1 - (1 - u) ** 2;     // slows toward the top, as gravity makes it
+        this.px = lerp(f.x, toX, u); this.fly = lerp(f.y, toY, rise);
         if (this.det.state !== 'air' && this.det.state !== 'slam') this.fall();
       } else if (since < HANG) {
         // Holding the rim: the wrist stays on it while the arm bends, within what an arm can do.
         const grip = this.floor + (wr.y - this.foot) * k - (rim.y + 0.06 * T);
         const goal = clamp(grip, f.fly - 0.12 * T, f.fly + 0.55 * T) + Math.sin(since * 12) * T * 0.03;
-        const e = 1 - Math.exp(-dt * 16);
+        const e = 1 - Math.exp(-dt * 26);
         f.x1 ??= toX; // arms coming down must not drag the body through the net
         this.fly = lerp(this.fly, goal, e); this.px = lerp(this.px, f.x1 + Math.sin(since * 7) * T * 0.1, e);
       } else this.fall();
@@ -129,12 +139,24 @@ export class DunkMode {
       if (this.fly > 0) {
         this.vy += this.H * 3 * dt; this.fly -= this.vy * dt;
         if (this.fly <= 0) { this.fly = 0; this.landedAt = t; this.puff(this.px); play('bounce'); }
-      } else if (t - (this.landedAt ?? -9) > 0.5) this.px = lerp(this.px, this.W * HOME, 1 - Math.exp(-dt * 4));
+      } else if (t - (this.landedAt ?? -9) > 0.15) this.px = lerp(this.px, this.W * HOME, 1 - Math.exp(-dt * 6)); // straight back for the next one
     }
-    // The camera goes up with the player.
-    const near = this.cut && (this.flight || this.fly > T * 0.6), rim = this.rim(), e = 1 - Math.exp(-dt * (near ? 7 : 3.2)), c = this.cam;
-    c.z = lerp(c.z, near ? 1.45 : 1, e);
-    c.x = lerp(c.x || this.W / 2, near ? rim.x - 0.5 * T : this.W / 2, e); c.y = lerp(c.y || this.H / 2, near ? rim.y + 0.7 * T : this.H / 2, e);
+    this.frameUp(dt);
+  }
+
+  /** A light push toward the rim that never crops the player: whole body and ball stay in view. */
+  frameUp(dt) {
+    const { W, H, T } = this, c = this.cam, near = this.cut && (this.flight || this.fly > T * 0.6), rim = this.rim();
+    const e = 1 - Math.exp(-dt * (near ? 6 : 3.2));
+    c.z = lerp(c.z, near ? ZOOM : 1, e);
+    c.x = lerp(c.x || W / 2, near ? rim.x - T : W / 2, e); c.y = lerp(c.y || H / 2, near ? H * 0.46 : H / 2, e);
+    if (!this.p || !this.cut) return;
+    const pts = [this.hand(), ...[J.nose, J.wrL, J.wrR, J.anL, J.anR, J.elL, J.elR].map((i) => this.p[i])].map((q) => this.view(q));
+    const m = 0.45 * T, xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+    const x0 = Math.min(...xs) - m, x1 = Math.max(...xs) + m, y0 = Math.min(...ys) - m, y1 = Math.max(...ys) + m;
+    c.z = Math.max(1, Math.min(c.z, W / (x1 - x0), H / (y1 - y0)));
+    const hw = W / 2 / c.z, hh = H / 2 / c.z;
+    c.x = clamp(clamp(c.x, x1 - hw, x0 + hw), hw, W - hw); c.y = clamp(clamp(c.y, y1 - hh, y0 + hh), hh, H - hh);
   }
   fall() { this.flight = null; this.vy = 0; }
 
@@ -145,8 +167,12 @@ export class DunkMode {
   moveBall(t, dt) {
     const b = this.ball, h = this.rim();
     if (b) {
-      const u = (t - b.t) / 0.07;
-      if (u < 1) { b.x = lerp(b.x0, h.x, u); b.y = lerp(b.y0, h.y, u); } else {
+      const u = (t - b.t) / b.dur;
+      if (u < 1) { // still in the hand, on its way down to the ring
+        const q = this.p ? this.view(this.hand(b.side)) : b;
+        b.x = lerp(q.x, h.x, smooth(u)); b.y = lerp(Math.min(q.y, h.y), h.y, u);
+      } else {
+        if (!b.in) { b.in = true; b.x = h.x; b.y = h.y; }
         const inNet = b.y < h.y + h.w * 0.85;
         b.vy += this.H * 2.6 * dt; if (inNet) b.vy = Math.min(b.vy, this.H * 0.95);
         b.y += b.vy * dt; if (!inNet) b.x -= h.w * 0.5 * dt;
@@ -163,13 +189,14 @@ export class DunkMode {
 
   on(e, t) {
     if (!e) return;
-    if (e.type === 'takeoff') { this.show = null; this.ball = null; this.flight = { t, x: this.px }; this.vy = 0; this.puff(this.px); play('throw'); }
+    if (e.type === 'takeoff') { this.ball = null; this.flight = { t, x: this.px, y: this.fly }; this.vy = 0; this.puff(this.px); play('throw'); }
     if (e.type === 'slam') {
       const side = this.reach(), at = this.view(this.hand(side));
-      this.slamAt = t;
-      this.flight ??= { t, x: this.px };
+      const h = this.rim(), v = e.speed * this.det.T * this.k, dur = clamp(Math.max((h.y - at.y) / v, Math.abs(h.x - at.x) / (7 * h.w)), 0.02, 0.09);
+      this.slamAt = t + dur;
+      this.flight ??= { t, x: this.px, y: this.fly };
       Object.assign(this.flight, { slam: true, hand: side, fly: this.fly });
-      this.ball = { t, x0: at.x, y0: at.y, x: at.x, y: at.y, vy: this.H * 0.8, rot: 0 };
+      this.ball = { t, dur, side, x: at.x, y: at.y, vy: clamp(v, this.H * 0.75, this.H * 1.5), rot: 0 };
       play('slam');
     }
     if (e.type === 'result') {
@@ -177,7 +204,8 @@ export class DunkMode {
       const hit = !this.target || this.target === e.kind;
       this.card.dunks.push({ kind: e.kind, total, height: e.height });
       this.card.score += total;
-      this.show = { t, kind: e.kind, cards, total, hit, height: e.height, tape: null };
+      this.combo = t - this.lastDunk < 5 ? this.combo + 1 : 1; this.lastDunk = t;
+      this.show = { t, slamAt: this.slamAt, combo: this.combo, kind: e.kind, cards, total, hit, height: e.height, tape: null };
       play('cheer');
     }
   }
@@ -185,13 +213,12 @@ export class DunkMode {
   // ---- drawing ----
   draw(g, t) {
     const { W } = this, s = this.session;
-    const replaying = this.show?.tape && t - this.show.t > 0.45 && t - this.show.t < REPLAY;
-    if (replaying) this.playback(g, t); else { this.scene(g, t); this.record(t); }
+    this.scene(g, t); this.record(t);
     if (this.show && !this.show.tape && t - this.show.t > 0.42) this.show.tape = this.cutTape(t);
 
     if (this.contest) this.cards.forEach((c, i) => drawScore(g, i ? W - 14 : 14, c.name, c.score, `${c.dunks.length}/${ROUND}`, i ? C.blue : C.clay, i ? 'right' : 'left'));
     else drawScore(g, 14, '最高分', Math.max(0, ...this.card.dunks.map((d) => d.total)), `灌了 ${this.card.dunks.length} 次`, C.clay);
-    if (this.show) this.verdict(g, t); else if (s.phase === 'play' || s.phase === 'gate') this.lesson(g, t);
+    if (this.show) { this.verdict(g, t); this.playback(g, t); } else if (s.phase === 'play' || s.phase === 'gate') this.lesson(g, t);
   }
 
   scene(g, t) {
@@ -239,55 +266,53 @@ export class DunkMode {
     }
   }
 
-  // Replay tape: small copies of the last second and a half of the stage.
+  // Replay: two reels of small stage copies. One plays in the corner while the other records the next dunk.
   record(t) {
     if (!this.live || t - (this.tapedAt ?? 0) < 1 / TAPE_FPS) return;
     this.tapedAt = t;
     const cv = this.session.canvas;
-    if (!this.tape) {
-      const w = Math.min(800, cv.width), h = Math.round(w * cv.height / cv.width);
-      this.tape = Array.from({ length: TAPE }, () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return { c, t: -9 }; });
-      this.head = 0;
+    if (!this.tapes) {
+      const w = Math.min(560, cv.width), h = Math.round(w * cv.height / cv.width);
+      const reel = () => Array.from({ length: TAPE }, () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return { c, t: -9 }; });
+      this.tapes = [reel(), reel()]; this.reel = 0; this.head = 0;
     }
-    const f = this.tape[this.head++ % TAPE];
+    const f = this.tapes[this.reel][this.head++ % TAPE];
     f.t = t;
     f.c.getContext('2d').drawImage(cv, 0, 0, f.c.width, f.c.height);
   }
-  cutTape(t) { return (this.tape ?? []).filter((f) => f.t > t - 1.7).sort((a, b) => a.t - b.t); }
-
-  playback(g, t) {
-    const { W, H } = this, { tape } = this.show, u = t - this.show.t - 0.45;
-    if (!tape.length) { this.scene(g, t); return; }
-    const from = Math.max(tape[0].t, this.slamAt - 0.52), at = from + u * SLOW;
-    let f = tape[0];
-    for (const x of tape) if (x.t <= at) f = x;
-    const z = 1 + 0.12 * smooth(u / 1.6);
-    g.save();
-    g.translate(W / 2, H * 0.4); g.scale(z, z); g.translate(-W / 2, -H * 0.4);
-    g.drawImage(f.c, 0, 0, W, H);
-    g.restore();
-    g.fillStyle = C.night; g.fillRect(0, H - 74, W, 74);
-    text(g, '慢動作重播', W - 26, H - 36, 30, { align: 'right', fill: C.sun });
+  cutTape(t) {
+    if (!this.tapes) return [];
+    const cut = this.tapes[this.reel].filter((f) => f.t > t - 1.7).sort((a, b) => a.t - b.t);
+    this.reel = 1 - this.reel; this.head = 0;
+    return cut;
   }
 
+  playback(g, t) {
+    const { W, H, show } = this, u = t - show.t - 0.42;
+    if (!show.tape?.length || u < 0) return;
+    const w = W * (W > H ? 0.25 : 0.34), h = w * H / W, x = 14, y = 160;
+    const at = Math.max(show.tape[0].t, show.slamAt - 0.48) + u * SLOW;
+    let f = show.tape[0];
+    for (const q of show.tape) if (q.t <= at) f = q;
+    plate(g, x - 4, y - 4, w + 8, h + 40, C.night, 8);
+    g.drawImage(f.c, x, y, w, h);
+    text(g, '慢動作重播', x + 8, y + h + 18, 19, { align: 'left', fill: C.sun });
+  }
+
+  /** Name and judges' cards along the top, clear of the player and the rim. */
   verdict(g, t) {
-    const { W, H, show } = this, u = t - show.t, name = DUNKS[show.kind].name, size = Math.min(W * 0.11, H * 0.14);
-    if (u < 0.45) { text(g, name, W / 2, H * 0.84, size * (1 + 0.5 * Math.exp(-u * 9)), { fill: C.sun, stroke: C.night, max: W * 0.9 }); return; }
-    if (u < REPLAY) { text(g, name, 26, H - 36, 34, { align: 'left' }); return; } // keep the replay clear
-    const v = u - REPLAY, y = H * 0.6;
-    text(g, name, W / 2, y, size, { fill: C.sun, stroke: C.night, max: W * 0.9 });
-    const cw = Math.min(W * 0.13, 104), gap = cw * 0.14, x0 = W / 2 - (cw * 5 + gap * 4) / 2;
+    const { W, H, show } = this, u = t - show.t, wide = W > H, cx = W * (wide ? 0.41 : 0.5), size = Math.min(W * 0.062, 58);
+    const max = W * (wide ? 0.4 : 0.44), y = 44;
+    const name = DUNKS[show.kind].name + (show.combo > 1 ? `　連灌 ${show.combo} 次` : '');
+    text(g, name, cx, y, size * (1 + 0.35 * Math.exp(-u * 9)), { fill: C.sun, stroke: C.night, max });
+    const cw = Math.min(W * 0.055, 52), gap = 7, x0 = cx - (cw * 5 + gap * 4) / 2, top = y + size * 0.62;
     show.cards.forEach((n, i) => {
-      const s = clamp((v - i * 0.16) * 6, 0, 1);
-      if (!s) return;
-      const x = x0 + i * (cw + gap), top = y + size * 0.72 + (1 - s) * 40;
-      g.globalAlpha = s;
-      plate(g, x, top, cw, cw * 1.1, C.line, 6);
-      text(g, String(n), x + cw / 2, top + cw * 0.6, cw * 0.9, { font: NUM, fill: C.clay });
-      g.globalAlpha = 1;
+      if (u < 0.12 + i * 0.07) return;
+      const x = x0 + i * (cw + gap);
+      plate(g, x, top, cw, cw * 1.05, C.line, 5);
+      text(g, String(n), x + cw / 2, top + cw * 0.57, cw * 0.88, { font: NUM, fill: C.clay });
     });
-    if (!show.hit) this.session.banner(g, `這次辨識成「${DUNKS[show.kind].name}」，再試一次「${DUNKS[this.target].name}」`);
-    else if (this.target) this.session.banner(g, '動作過關！');
+    if (this.target) text(g, show.hit ? '動作過關！' : `目標是「${DUNKS[this.target].name}」，再試一次`, cx, top + cw * 1.05 + 24, 24, { stroke: C.night, max });
   }
 
   lesson(g, t) {

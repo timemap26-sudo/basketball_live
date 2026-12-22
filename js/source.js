@@ -56,8 +56,11 @@ export class CameraSource {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera api'), { name: 'NoCameraApi' });
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } },
     });
+    // 4:3 is the full height of the sensor, so more of a standing player fits. Undo any zoom as well.
+    const track = this.stream.getVideoTracks()[0], zoom = track.getCapabilities?.().zoom;
+    if (facing === 'user' && zoom && track.getSettings().zoom > zoom.min) await track.applyConstraints({ advanced: [{ zoom: zoom.min }] }).catch(() => {});
     const got = this.stream.getVideoTracks()[0].getSettings?.().facingMode;
     this.mirror = (got ?? facing) !== 'environment';
     this.video.srcObject = this.stream;
@@ -207,7 +210,7 @@ export class SimSource {
         if (r.len) r.t0 = t;
         const wild = Math.random() < 0.35 ? 0.5 : 0.12;
         Object.assign(r, this.dunk
-          ? { len: MOVE_TIME + 4.2, move: this.next?.() ?? 'one' }
+          ? { len: MOVE_TIME + 0.5, move: this.next?.() ?? 'one' }
           : { len: SHOT_TIME, power: 1 + (Math.random() - 0.5) * 2 * wild, lean: (Math.random() - 0.5) * wild });
       }
       const u = Math.max(0, t - r.t0);

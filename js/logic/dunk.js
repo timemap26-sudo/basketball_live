@@ -17,6 +17,8 @@ export const DUNKS = {
  * so that a windmill or a spin that finishes with the slam is still counted.
  */
 const GRACE = 0.26;
+const LEAD = 0.045;
+export const SLAM_DROP = 0.35; // torso lengths below the top of the reach: where the rim is drawn
 export class DunkDetector {
   constructor() { this.reset(); }
 
@@ -64,7 +66,7 @@ export class DunkDetector {
         this.state = 'slam';
         this.air.slam = { t, facing: facing(p, T), ...slam };
         this.hand = slam.hand;
-        return { type: 'slam', hand: slam.hand };
+        return { type: 'slam', hand: slam.hand, speed: slam.speed };
       }
       const aloft = t - this.air.t;
       if (aloft > 2.4 || (aloft > 0.7 && handsDown && rise < 0.1)) this.state = 'wait';
@@ -92,9 +94,14 @@ export class DunkDetector {
     let best = null;
     for (const k of ['R', 'L']) {
       const y = p[ARM[k].wr].y, peak = this.air['peak' + k];
-      if (peak > this.air['nose' + k] - 0.05 * T || y - peak < 0.35 * T) continue;
-      const old = this.hist.find((h) => h.t >= t - 0.1) ?? this.hist[0];
+      if (peak > this.air['nose' + k] - 0.05 * T || y - peak < 0.12 * T) continue;
+      const n = this.hist.length;
+      let i = n - 2;
+      while (i > 0 && t - this.hist[i - 1].t <= 0.07) i--;
+      const old = this.hist[Math.max(0, i)];
       const speed = (y - old.p[ARM[k].wr].y) / Math.max(t - old.t, 0.016) / T;
+      // The camera shows the hand where it was a moment ago, so look LEAD seconds ahead.
+      if (y - peak + speed * LEAD * T < SLAM_DROP * T) continue;
       if (speed > 1.6 && (!best || peak < best.peak)) best = { hand: k, speed, peak };
     }
     return best;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ShotDetector, calibrate, resolveShot, formScore } from '../js/logic/shot.js';
-import { DunkDetector, judge, DUNKS } from '../js/logic/dunk.js';
+import { DunkDetector, judge, DUNKS, SLAM_DROP } from '../js/logic/dunk.js';
 import { HoopTracker, GRID, SPAN } from '../js/logic/hoop.js';
 import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove } from '../js/logic/moves.js';
 
@@ -69,6 +69,29 @@ for (const kind of Object.keys(DUNKS)) for (const fps of [15, 24, 30, 60]) {
     assert.deepEqual(got, Array(4).fill(kind));
   });
 }
+
+test('dunks can follow each other without a break', () => {
+  for (const kind of Object.keys(DUNKS).filter((k) => k !== 'reverse')) for (const fps of [20, 30]) {
+    const d = new DunkDetector(), got = [];
+    for (let i = 0; i < 8; i++) for (let t = 0; t < 2.1; t += 1 / fps) {
+      const e = d.update(jitter(pose(MOVES[kind](t), place), 3), i * 2.1 + t);
+      if (e?.type === 'result') got.push(e.kind);
+    }
+    assert.deepEqual(got, Array(8).fill(kind), `${kind} ${fps}`);
+  }
+});
+
+test('the slam is called as the hand reaches the rim, within 50 ms', () => {
+  for (const kind of ['one', 'two', 'tomahawk', 'reverse', 'spin']) for (const fps of [24, 30, 60]) {
+    const y = (t) => pose(MOVES[kind](t), place)[16].y;
+    let peak = Infinity, real = 0;
+    for (let t = 0.7; t < 2 && !real; t += 0.001) { peak = Math.min(peak, y(t)); if (t > 1.1 && y(t) - peak >= SLAM_DROP * place.T) real = t; }
+    const d = new DunkDetector();
+    let called = 0;
+    for (let t = 0; t < MOVE_TIME && !called; t += 1 / fps) if (d.update(pose(MOVES[kind](t), place), t)?.type === 'slam') called = t;
+    assert.ok(Math.abs(called - real) <= 0.05, `${kind} ${fps} fps: called ${called.toFixed(3)}, hand at rim ${real.toFixed(3)}`);
+  }
+});
 
 test('a windmill slams on the second time over the top, a single lap still counts', () => {
   const run = (move) => {
