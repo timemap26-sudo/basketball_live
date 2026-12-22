@@ -1,11 +1,12 @@
 import { J, clamp, lerp, mid, smooth } from '../logic/geometry.js';
 import { ShotDetector, calibrate, resolveShot } from '../logic/shot.js';
 import { DUNKS } from '../logic/dunk.js';
-import { MOVES, MOVE_TIME, pose, shotMove, dribblePose, CALL, GUARD, HANDS_UP } from '../logic/moves.js';
+import { MOVES, MOVE_TIME, pose, shotMove, dribblePose, CALL, GUARD, HANDS_UP, reachPose } from '../logic/moves.js';
 import { C, NUM, drawBall, drawFigure, drawSideHoop, paintArena, text, plate } from '../draw.js';
 import { drawClock } from '../session.js';
 import { play } from '../audio.js';
 import { DunkMode } from './dunk.js';
+import { Swipe } from '../logic/handle.js';
 
 // Half court, one basket, 3x3 rules: 1 point inside the arc, 2 from behind it, 12-second clock, first to 21.
 // Distances are in torso lengths (T). z is depth: 0 far side, 1 near the camera.
@@ -21,7 +22,7 @@ export class ThreeMode extends DunkMode {
     super({ target: null, names: ['我們'], contest: false });
     this.level = level;
     this.score = [0, 0];
-    this.me = { pts: 0, dunks: 0, made: 0, shots: 0, beat: 0, blocks: 0, boards: 0 };
+    this.me = { pts: 0, dunks: 0, made: 0, shots: 0, beat: 0, blocks: 0, boards: 0, steals: 0 };
     this.ref = null;
   }
 
@@ -43,6 +44,7 @@ export class ThreeMode extends DunkMode {
   begin(turn) {
     super.begin(turn);
     this.shot = new ShotDetector();
+    this.swipe = new Swipe(); this.reachedAt = -9;
     this.neutral = null;
     this.note = null; this.arcs = null; this.pending = null; this.beatUntil = -9; this.pushedAt = -9;
     const man = (team, num) => ({ team, num, x: 0, z: 0.5, tx: 0, tz: 0.5, run: Math.random() * 6, v: 0, shoot: null, act: null, think: 0 });
@@ -84,11 +86,11 @@ export class ThreeMode extends DunkMode {
     if (fresh && src.live && !this.plain && this.live && src.cost > 95) this.plain = true;
     if (fresh && people[0]) {
       this.p = people[0]; this.seen = t;
-      const dunk = this.det.update(this.p, t), shot = this.shot.update(this.p, t), push = this.handler.update(this.p, t);
+      const dunk = this.det.update(this.p, t), shot = this.shot.update(this.p, t), push = this.handler.update(this.p, t), swipe = this.swipe.update(this.p, t);
       this.measure();
       const up = Math.min(this.p[J.wrL].y, this.p[J.wrR].y) < this.p[J.nose].y;
       this.upAt = up ? this.upAt ?? t : null;
-      if (live) this.act(t, dunk, shot, push);
+      if (live) { this.act(t, dunk, shot, push); if (swipe) this.steal(t); }
     }
     if (t - (this.seen ?? t) > 1) this.p = null;
     if (live) { this.walk(t, dt); this.think(t, dt); }
@@ -134,6 +136,20 @@ export class ThreeMode extends DunkMode {
     if (dunk?.type === 'result' && t - this.slamAt < 0.9) this.say(DUNKS[dunk.kind].name, t);
     // Close in, wait a moment: a hand going up may be the start of a dunk.
     if (shot?.type === 'release' && this.mine) { if (near) this.pending = { shot, t }; else this.shoot(shot, t); }
+  }
+
+  /** Close enough, and the ball out of his hand: it is yours. Too early or too late leaves you standing. */
+  steal(t) {
+    const f = this.foes[0];
+    if (this.side !== 1 || this.state !== 'live' || this.gb.st !== 'ai' || this.holder !== f || f.shoot) return;
+    if (t - this.reachedAt < 1.1 || t - this.t0 < 0.8 || Math.abs(this.px - f.x) > 2 * this.T) return;
+    this.reachedAt = t;
+    if (dribbleHeight(t) > 0.78) { this.say('差一點！', t, C.line); return; }
+    this.me.steals++; play('steal'); play('cheer');
+    this.possession(0, t);
+    this.holder = null; this.gb = { st: 'me' }; this.gotAt = t; this.beatUntil = t + 1.8;
+    f.act = { kind: 'stumble', t };
+    this.say('抄到球！', t);
   }
 
   /** Your steps left and right run the player along the court. */
@@ -318,7 +334,7 @@ export class ThreeMode extends DunkMode {
     if (this.holder === m && this.gb.st === 'ai') {
       const w = p[J.wrR];
       if (m.shoot) drawBall(g, w.x, w.y - 0.2 * T, 0.25 * T, 0);
-      else { const f = Math.abs(Math.cos(t * 1.7 * Math.PI)); drawBall(g, w.x + 0.05 * T, lerp(y - 0.2 * T, w.y + 0.2 * T, f), 0.25 * T, t * 5); }
+      else { const f = dribbleHeight(t); drawBall(g, w.x + 0.05 * T, lerp(y - 0.2 * T, w.y + 0.2 * T, f), 0.25 * T, t * 5); }
     }
   }
   shadow(g, x, y, T) { g.fillStyle = 'rgba(8,18,46,.4)'; g.beginPath(); g.ellipse(x, y, T * 0.85, T * 0.11, 0, 0, 7); g.fill(); }
@@ -368,7 +384,10 @@ export class ThreeMode extends DunkMode {
     const near = this.rim().x - this.px < DUNK_FROM * this.T;
     if (!this.p) return '看不到你，回到畫面中間';
     if (this.state !== 'live') return null;
-    if (this.side) return this.foes[0].shoot ? '他要投了，舉手封蓋！' : '往左右踏步跟住他';
+    if (this.side) {
+      if (this.foes[0].shoot) return '他要投了，舉手封蓋！';
+      return Math.abs(this.px - this.foes[0].x) < 2 * this.T ? '球離手時伸手一撥，把球抄走' : '往左右踏步跟住他';
+    }
     if (this.mine) {
       if (near) return '跳起來灌籃！';
       if (t - this.pushedAt > 1.1) return '上下拍球來運球，或直接投籃';
@@ -424,6 +443,7 @@ export class ThreeMode extends DunkMode {
     }
     if (this.side === 1 && this.state === 'live') {
       const f = this.foes[0], gap = (f.x + 1.1 * T - this.px) / T;
+      if (!f.shoot && this.me.blocks > this.me.steals && t - this.t0 > 1.6 && Math.abs(this.px - f.x) < 1.8 * T && dribbleHeight(t + 0.1) < 0.6 && t - this.reachedAt > 1.2) { this.sim = { t, len: 0.5, q: reachPose, dx: clamp(gap, -1, 1) }; return { q: GUARD, dx: this.sim.dx }; }
       return { q: f.shoot && t - f.shoot.t > 0.5 ? HANDS_UP : GUARD, dx: clamp(gap, -1, 1) };
     }
     return { q: this.gb.board && this.gb.me ? CALL : {}, dx: 0 };
@@ -432,3 +452,5 @@ export class ThreeMode extends DunkMode {
   summary() { return { kind: 'three', cards: [{ name: '我們', score: this.score[0], me: this.me }, { name: '對手', score: this.score[1] }] }; }
 }
 const scale = (z) => lerp(0.84, 1.02, z);
+/** An opponent's dribble: 1 in the hand, 0 on the floor. */
+export const dribbleHeight = (t) => Math.abs(Math.cos(t * 1.7 * Math.PI));

@@ -18,7 +18,8 @@ export const DUNKS = {
  */
 const GRACE = 0.26;
 const LEAD = 0.045;
-export const SLAM_DROP = 0.35; // torso lengths below the top of the reach: where the rim is drawn
+const SMASH = 2.4;             // torso lengths a second, about 1.2 m/s: slower than this is not a dunk yet
+export const SLAM_DROP = 0.42; // torso lengths below the top of the reach: where the rim is drawn
 export class DunkDetector {
   constructor() { this.reset(); }
 
@@ -36,7 +37,7 @@ export class DunkDetector {
     const T = this.T;
     const last = this.hist[this.hist.length - 1];
     if (last && t - last.t > 0.6) { this.hist = []; this.state = 'wait'; }
-    this.hist.push({ t, p: p.map((q) => q && { x: q.x, y: q.y }), hipY: b.hip.y });
+    this.hist.push({ t, p: p.map((q) => q && { x: q.x, y: q.y }), hipY: b.hip.y, shY: b.sh.y });
     while (this.hist[0].t < t - 3) this.hist.shift();
 
     const ground = median(this.hist.map((h) => h.hipY));
@@ -69,7 +70,7 @@ export class DunkDetector {
         return { type: 'slam', hand: slam.hand, speed: slam.speed };
       }
       const aloft = t - this.air.t;
-      if (aloft > 2.4 || (aloft > 0.7 && handsDown && rise < 0.1)) this.state = 'wait';
+      if ((aloft > 2.4 && topY > p[J.nose].y) || aloft > 6 || (aloft > 0.7 && handsDown && rise < 0.1)) this.state = 'wait';
       return null;
     }
     if (this.state === 'slam') {
@@ -82,27 +83,31 @@ export class DunkDetector {
     return null;
   }
 
+  /** Peaks are kept relative to the shoulders: a body coming down from a jump is not a hand coming down. */
   track(p, t, rise) {
     this.air.rise = Math.max(this.air.rise, rise);
+    const sh = body(p).sh.y;
     for (const k of ['L', 'R']) {
-      const y = p[ARM[k].wr].y;
-      if (y < this.air['peak' + k]) { this.air['peak' + k] = y; this.air['nose' + k] = p[J.nose].y; }
+      const y = p[ARM[k].wr].y - sh;
+      if (y < this.air['peak' + k]) { this.air['peak' + k] = y; this.air['nose' + k] = p[J.nose].y - sh; }
     }
   }
 
+  /** The hand being thrown down past the shoulders at speed. Dips, and just falling, do not count. */
   slamming(p, t, T) {
     let best = null;
+    const sh = body(p).sh.y;
     for (const k of ['R', 'L']) {
-      const y = p[ARM[k].wr].y, peak = this.air['peak' + k];
+      const y = p[ARM[k].wr].y - sh, peak = this.air['peak' + k];
       if (peak > this.air['nose' + k] - 0.05 * T || y - peak < 0.12 * T) continue;
       const n = this.hist.length;
       let i = n - 2;
       while (i > 0 && t - this.hist[i - 1].t <= 0.07) i--;
       const old = this.hist[Math.max(0, i)];
-      const speed = (y - old.p[ARM[k].wr].y) / Math.max(t - old.t, 0.016) / T;
+      const speed = (y - (old.p[ARM[k].wr].y - old.shY)) / Math.max(t - old.t, 0.016) / T, drop = (y - peak) / T;
       // The camera shows the hand where it was a moment ago, so look LEAD seconds ahead.
-      if (y - peak + speed * LEAD * T < SLAM_DROP * T) continue;
-      if (speed > 1.6 && (!best || peak < best.peak)) best = { hand: k, speed, peak };
+      const hard = speed > SMASH && drop + speed * LEAD >= SLAM_DROP, soft = speed > 1.2 && drop > 0.65;
+      if ((hard || soft) && (!best || peak < best.peak)) best = { hand: k, speed, peak };
     }
     return best;
   }

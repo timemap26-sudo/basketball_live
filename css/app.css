@@ -20,8 +20,9 @@ button:active{transform:translateY(2px)}
 .menu{position:relative;grid-column:1;align-self:center;display:grid;gap:14px;padding:32px 0 32px max(36px,env(safe-area-inset-left))}
 h1{font-size:clamp(48px,7.4vw,92px);line-height:1.02;font-weight:900}
 .lead{font-size:20px;margin-bottom:10px}
-.zone{display:grid;gap:2px;text-align:left;padding:14px 24px;min-height:90px;align-content:center;color:var(--line)}
-.zone b{font-size:32px;line-height:1.15;font-weight:900}
+.zones{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.zone{display:grid;gap:2px;text-align:left;padding:14px 20px;min-height:112px;align-content:center;color:var(--line)}
+.zone b{font-size:29px;line-height:1.15;font-weight:900}
 .zone span{font-weight:500;font-size:16px}
 .sun{background:var(--sun);color:var(--ink)}.blue{background:var(--blue)}.night{background:var(--night)}.cream{background:var(--line);color:var(--ink)}
 #records{min-height:23px;margin-top:4px}
@@ -93,6 +94,6 @@ dialog h3{font-size:24px;margin-bottom:8px}dialog p{white-space:pre-line}dialog 
 }
 @media(max-width:560px){
 .dunks{grid-template-columns:repeat(2,minmax(0,1fr))}
-.menu{gap:8px;padding-inline:18px}.zone{min-height:70px;padding:8px 18px}.zone b{font-size:26px}.lead{font-size:17px}
+.menu{gap:8px;padding-inline:18px}.zones{gap:8px}.zone{min-height:92px;padding:10px 14px}.zone b{font-size:22px}.zone span{font-size:14px}.lead{font-size:17px}
 footer button{flex:1}
 }

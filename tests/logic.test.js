@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { ShotDetector, calibrate, resolveShot, formScore } from '../js/logic/shot.js';
 import { DunkDetector, judge, DUNKS, SLAM_DROP } from '../js/logic/dunk.js';
 import { HoopTracker, GRID, SPAN } from '../js/logic/hoop.js';
-import { Handler, Bounce } from '../js/logic/handle.js';
-import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove, dribblePose, CALL, HANDS_UP } from '../js/logic/moves.js';
+import { headSeen } from '../js/source.js';
+import { Handler, Bounce, Swipe } from '../js/logic/handle.js';
+import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove, dribblePose, CALL, GUARD, HANDS_UP, reachPose } from '../js/logic/moves.js';
 
 const place = { x: 500, y: 500, T: 150 };
 let seed = 7;
@@ -196,4 +197,37 @@ test('lowering the hands after a catch is not a crossover, the next hand change 
     for (let t = 2; t < 5; t += 1 / 30) { const e = h.update(jitter(pose(dribblePose(t, t < 3.5 ? 'R' : 'L'), place), 2), t); if (e) got.push(e); }
     assert.equal(got.filter((e) => e.cross).length, 1, `lag ${lag}`);
   }
+});
+
+// --- the moment of a dunk is the hand being thrown down, seen against the body
+const dunkEvents = (q, sec, fps = 30, noise = 2) => { const d = new DunkDetector(), got = []; for (let t = 0; t < sec; t += 1 / fps) { const e = d.update(jitter(pose(q(t), place), noise), t); if (e) got.push({ ...e, t }); } return got; };
+const ramp = (t, a, b, u, v) => u + (v - u) * Math.max(0, Math.min(1, (t - a) / (b - a)));
+const hop = (t, a, b, h) => (t > a && t < b ? h * 4 * (t - a) * (b - t) / (b - a) ** 2 : 0);
+for (const fps of [20, 30, 60]) {
+  test(`landing with the arm still up is not the dunk, throwing the hand down is, at ${fps} fps`, () => {
+    // Up at 0.9 s, back on the floor at 1.5 s with the arm still high, hand thrown down at 1.9 s.
+    const q = (t) => ({ lift: hop(t, 0.8, 1.5, 0.8), R: [0.12, t < 1.9 ? ramp(t, 0.7, 1, 0.42, -1.1) : ramp(t, 1.9, 2.08, -1.1, 0.2)] });
+    const slams = dunkEvents(q, 3, fps).filter((e) => e.type === 'slam');
+    assert.equal(slams.length, 1);
+    assert.ok(slams[0].t > 1.9 && slams[0].t < 2.02, String(slams[0].t));
+  });
+  test(`a dip of the ball in the air waits for the real one, at ${fps} fps`, () => {
+    const y = (t) => (t < 1.1 ? ramp(t, 0.7, 1, 0.42, -1.1) : t < 1.4 ? ramp(t, 1.1, 1.4, -1.1, -0.7) : t < 1.6 ? ramp(t, 1.4, 1.6, -0.7, -1.1) : ramp(t, 1.75, 1.93, -1.1, 0.2));
+    const slams = dunkEvents((t) => ({ lift: hop(t, 0.8, 1.9, 0.8), R: [0.12, y(t)] }), 3, fps).filter((e) => e.type === 'slam');
+    assert.equal(slams.length, 1);
+    assert.ok(slams[0].t > 1.75 && slams[0].t < 1.87, String(slams[0].t));
+  });
+  test(`one reach is one steal attempt; guarding, stepping and blocking are none, at ${fps} fps`, () => {
+    const count = (q, dx = () => 0) => { const s = new Swipe(); let n = 0; for (let t = 0; t < 3; t += 1 / fps) n += !!s.update(jitter(pose(q(t), { ...place, x: place.x + dx(t) * place.T }), 2), t); return n; };
+    assert.equal(count((t) => reachPose(Math.max(0, t - 1))), 1);
+    assert.equal(count(() => GUARD, (t) => Math.sin(t * 4)), 0);
+    assert.equal(count((t) => ({ R: [ramp(t, 1, 1.15, 0.62, 0.12), ramp(t, 1, 1.15, 0.05, -1.08)], L: [ramp(t, 1, 1.15, -0.62, -0.12), ramp(t, 1, 1.15, 0.05, -1.08)] })), 0);
+  });
+}
+test('a head that leaves the picture, or the mask, is noticed', () => {
+  const full = () => 1, T = 100;
+  const inPic = (x, y) => (x < 0 || y < 0 || x >= 1 || y >= 1 ? 0 : 1);
+  assert.equal(headSeen(full, { x: 300, y: 200 }, T, 640, 480), 1);
+  assert.ok(headSeen(inPic, { x: 300, y: 5 }, T, 640, 480) < 0.6);
+  assert.equal(headSeen(() => 0.1, { x: 300, y: 200 }, T, 640, 480), 0);
 });

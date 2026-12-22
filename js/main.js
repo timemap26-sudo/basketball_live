@@ -4,6 +4,8 @@ import { ArShoot } from './modes/arshoot.js';
 import { DunkMode } from './modes/dunk.js';
 import { RealHoop } from './modes/realhoop.js';
 import { ThreeMode } from './modes/three.js';
+import { OneMode } from './modes/one.js';
+import { ThreePoint, SPOTS, RACK_TIME } from './modes/racks.js';
 import { DUNKS } from './logic/dunk.js';
 import { DISTANCES, LEVELS } from './logic/shot.js';
 import { dunkScene, SCENE_TIME } from './dunkscene.js';
@@ -19,7 +21,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const data = load();
 const set = data.settings = {
   hoop: 'ar', distance: 'mix', level: 'easy', time: 60, record: true, facing: 'user', realFacing: 'environment',
-  pk: 'duel', dunk: 'free', names: ['玩家一', '玩家二'], rim: { x: 0.5, y: 0.35, w: 0.14 }, color: null, sound: true, ...data.settings,
+  pk: 'duel', who: 'solo', dunk: 'free', names: ['玩家一', '玩家二'], rim: { x: 0.5, y: 0.35, w: 0.14 }, color: null, sound: true, ...data.settings,
 };
 sound.on = set.sound;
 
@@ -35,6 +37,7 @@ function oops(title, body) { $('oops').querySelector('h3').textContent = title; 
 const OPT = {
   hoop: ['籃框', [['ar', '虛擬籃框', '在家空手投'], ['real', '真實籃框', '球場上自動計分']]],
   pk: ['比什麼', [['duel', '同框搶分', '兩人站兩邊一起投'], ['turns', '輪流投', '同樣時間比高分'], ['real', '真實籃框', '輪流投真的球'], ['dunk', '灌籃大賽', '每人三次，評審打分']]],
+  who: ['人數', [['solo', '自己挑戰'], ['turns', '兩人輪流', '比誰分數高']]],
   distance: ['距離', [['mix', '輪替', '每 15 秒換'], ...Object.entries(DISTANCES).map(([k, d]) => [k, d.name, `${d.pts} 分`])]],
   level: ['判定', Object.entries(LEVELS).map(([k, l]) => [k, l.name])],
   time: ['時間', [[60, '1 分鐘'], [120, '2 分鐘'], [300, '5 分鐘'], [0, '不限時']]],
@@ -45,7 +48,8 @@ const OPT = {
 function fields() {
   const rec = Recorder.supported ? ['record'] : [];
   if (open === 'dunk') return ['facing', ...rec];
-  if (open === 'three') return ['time', 'level', 'facing', ...rec];
+  if (open === 'racks') return ['who', 'level', 'facing', ...rec];
+  if (open === 'three' || open === 'one') return ['time', 'level', 'facing', ...rec];
   const kind = open === 'pk' ? set.pk : set.hoop;
   const head = [open === 'pk' ? 'pk' : 'hoop'];
   if (kind === 'real') return [...head, 'time', 'realFacing', ...rec];
@@ -53,9 +57,9 @@ function fields() {
   return [...head, 'distance', 'level', 'time', 'facing', ...rec];
 }
 function renderSetup() {
-  $('setupTitle').textContent = { shoot: '投籃練習', pk: '和人 PK', three: '3 對 3 鬥牛', dunk: '各種灌籃' }[open];
+  $('setupTitle').textContent = { shoot: '投籃練習', pk: '和人 PK', racks: '三分球大賽', one: '一對一單挑', three: '3 對 3 鬥牛', dunk: '各種灌籃' }[open];
   let html = '';
-  if (open === 'pk') html += `<fieldset><legend>誰和誰比</legend><div class="names">${set.names.map((n, i) => `<input id="name${i}" maxlength="8" aria-label="第 ${i + 1} 位名字" value="${esc(n)}">`).join('')}</div></fieldset>`;
+  if (open === 'pk' || (open === 'racks' && set.who === 'turns')) html += `<fieldset><legend>誰和誰比</legend><div class="names">${set.names.map((n, i) => `<input id="name${i}" maxlength="8" aria-label="第 ${i + 1} 位名字" value="${esc(n)}">`).join('')}</div></fieldset>`;
   if (open === 'dunk') {
     const all = [['free', { name: '自由發揮', how: '怎麼灌都行，自動辨識招式' }], ...Object.entries(DUNKS)];
     html += `<div class="dunks">${all.map(([k, d]) => `<button data-dunk="${k}" aria-pressed="${set.dunk === k}"><canvas data-move="${k}"></canvas><b>${d.name}</b><small>${d.how}</small></button>`).join('')}</div>`;
@@ -65,7 +69,7 @@ function renderSetup() {
     return `<button data-set="${f}" data-value='${JSON.stringify(v)}' aria-pressed="${set[f] === v}">${n}${s ? `<small>${s}</small>` : ''}</button>`;
   }).join('')}</div></fieldset>`).join('');
   $('setupBody').innerHTML = html;
-  const real = (open === 'pk' ? set.pk : set.hoop) === 'real' && open !== 'dunk' && open !== 'three';
+  const real = (open === 'pk' ? set.pk : set.hoop) === 'real' && (open === 'pk' || open === 'shoot');
   $('demo').hidden = real;
   $('stageTip').hidden = real;
 }
@@ -92,6 +96,8 @@ function home() {
   const made = data.log.reduce((a, s) => a + s.made, 0), bits = [];
   if (made) bits.push(`累計投進 ${made} 球`);
   if (data.bestStreak) bits.push(`最多連進 ${data.bestStreak} 球`);
+  if (data.bestRacks) bits.push(`三分球大賽最高 ${data.bestRacks} 分`);
+  if (data.duels) bits.push(`單挑贏了 ${data.duels} 場`);
   if (data.wins) bits.push(`3 對 3 贏了 ${data.wins} 場`);
   if (data.bestDunk) bits.push(`灌籃最高 ${data.bestDunk} 分`);
   $('records').textContent = bits.join('，');
@@ -103,6 +109,11 @@ function plan() {
   const names = open === 'pk' ? set.names : ['你'];
   const kind = open === 'dunk' ? 'dunk' : open === 'pk' ? set.pk : set.hoop;
   if (open === 'three') return { mode: () => new ThreeMode({ level: set.level }), players: 1, cutout: true, facing: set.facing, seconds: set.time, turns: false, names };
+  if (open === 'one') return { mode: () => new OneMode({ level: set.level }), players: 1, facing: set.facing, seconds: set.time, turns: false, names };
+  if (open === 'racks') {
+    const two = set.who === 'turns', who = two ? set.names : ['你'];
+    return { mode: () => new ThreePoint({ level: set.level, names: who, turns: two }), players: 1, facing: set.facing, seconds: RACK_TIME, turns: two, names: who };
+  }
   const ar = { distance: set.distance, level: set.level, names };
   if (kind === 'dunk') return { mode: () => new DunkMode({ target: open === 'dunk' && set.dunk !== 'free' ? set.dunk : null, names, contest: open === 'pk' }), players: 1, cutout: true, facing: set.facing, seconds: 0, turns: open === 'pk', names };
   if (kind === 'real') return { real: true, mode: () => new RealHoop({ rim: set.rim, color: set.color, names, turns: open === 'pk' }), players: 0, facing: set.realFacing, seconds: set.time, turns: open === 'pk', names };
@@ -236,12 +247,13 @@ function clearVideo() {
 }
 function finish(sum, video, demo) {
   const pk = sum.cards.length === 2, [a, b] = sum.cards;
-  $('resTitle').textContent = (demo ? '示範：' : '') + (sum.kind === 'three' ? (a.score === b.score ? '平手，再來一場' : a.score > b.score ? '你們贏了' : '對手贏了') : pk ? (a.score === b.score ? '平手，再來一場' : `${(a.score > b.score ? a : b).name} 贏了`) : sum.kind === 'dunk' ? '灌籃成績' : '投籃成績');
+  $('resTitle').textContent = (demo ? '示範：' : '') + (sum.kind === 'one' ? (a.score === b.score ? '平手，再來一場' : a.score > b.score ? '你贏了' : '對手贏了') : sum.kind === 'racks' && !pk ? '三分球大賽' : sum.kind === 'three' ? (a.score === b.score ? '平手，再來一場' : a.score > b.score ? '你們贏了' : '對手贏了') : pk ? (a.score === b.score ? '平手，再來一場' : `${(a.score > b.score ? a : b).name} 贏了`) : sum.kind === 'dunk' ? '灌籃成績' : '投籃成績');
   const pct = (c) => (c.shots ? `${Math.round(c.made / c.shots * 100)}%` : '－');
   const dl = (rows) => `<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   $('resBody').innerHTML = `<div class="pair">${sum.cards.map((c) => {
     const head = pk ? `<h3>${esc(c.name)}</h3>` : '';
-    if (sum.kind === 'three') return `<div class="card">${head}<div class="big">${c.score}<small>分</small></div>${c.me ? dl([['你得分', c.me.pts], ['灌籃', c.me.dunks], ['投籃', `${c.me.made}/${c.me.shots}`], ['過人', c.me.beat], ['火鍋', c.me.blocks], ['籃板', c.me.boards]]) : ''}</div>`;
+    if (sum.kind === 'racks') return `<div class="card">${head}<div class="big">${c.score}<small>分，滿分 30</small></div>${dl([['投進', `${c.made}/${c.shots}`], ['最多連進', c.best], ['姿勢', c.form ?? '－']])}<p>${c.racks.map((n, i) => `${SPOTS[i]} ${n} 分`).join('、')}</p></div>`;
+    if (sum.kind === 'three' || sum.kind === 'one') return `<div class="card">${head}<div class="big">${c.score}<small>分</small></div>${c.me ? dl([['你得分', c.me.pts], ['灌籃', c.me.dunks], ['投籃', `${c.me.made}/${c.me.shots}`], ['過人', c.me.beat], ['抄截', c.me.steals], ['火鍋', c.me.blocks], ['籃板', c.me.boards]]) : ''}</div>`;
     if (sum.kind === 'dunk') {
       const big = pk ? `${c.score}<small>分</small>` : `${c.best}<small>最高分，滿分 50</small>`;
       return `<div class="card">${head}<div class="big">${big}</div>${c.dunks.length ? `<p>${c.dunks.slice(-8).map((d) => `${DUNKS[d.kind].name} ${d.total}`).join('、')}</p>` : '<p>這次還沒有灌進。手舉過頭之後要用力往下扣。</p>'}</div>`;
@@ -252,8 +264,10 @@ function finish(sum, video, demo) {
   }).join('')}</div>`;
   if (!demo) {
     if (sum.kind === 'three') { if (a.score > b.score) data.wins = (data.wins ?? 0) + 1; }
+    else if (sum.kind === 'one') { if (a.score > b.score) data.duels = (data.duels ?? 0) + 1; }
     else if (sum.kind === 'dunk') data.bestDunk = Math.max(data.bestDunk, ...sum.cards.map((c) => c.best));
     else {
+      if (sum.kind === 'racks') data.bestRacks = Math.max(data.bestRacks ?? 0, ...sum.cards.map((c) => c.score));
       data.bestStreak = Math.max(data.bestStreak, ...sum.cards.map((c) => c.best));
       data.log.push({ at: Date.now(), kind: sum.kind, made: sum.cards.reduce((n, c) => n + c.made, 0), shots: sum.cards.reduce((n, c) => n + c.shots, 0) });
       // Keep the total when old sessions are folded together.

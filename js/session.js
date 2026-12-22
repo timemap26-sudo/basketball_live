@@ -44,7 +44,7 @@ export class Session {
   enter(phase) {
     this.phase = phase;
     this.since = this.last;
-    this.okSince = null;
+    this.okSince = this.seenAt = null;
     if (phase === 'count') this.beeped = 0;
     if (phase === 'gate') this.mode.begin(this.turn);
     if (phase === 'play') { play('go'); this.playStart = this.last; this.mode.go?.(this.last); }
@@ -79,6 +79,12 @@ export class Session {
     return [J.nose, J.shL, J.shR].every((i) => ok(i, 0.5)) && [J.hipL, J.hipR, ...(this.mode.needsFeet ? [J.anL, J.anR] : [])].every((i) => ok(i, 0.35));
   }
 
+  /** Dunks need the picture to reach above the head, or raised arms and the jump leave it. */
+  roomy(p) {
+    if (!this.mode.needsFeet || !p) return true;
+    return p[J.nose].y - (this.source.fit?.y ?? 0) > 1.15 * body(p).T;
+  }
+
   frame() {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.frame);
@@ -90,7 +96,11 @@ export class Session {
     g.setTransform(this.canvas.width / this.W, 0, 0, this.canvas.height / this.H, 0, 0);
 
     if (this.phase === 'gate') {
-      const ok = !this.mode.needsBody || this.people.every((p) => this.inFrame(p));
+      const seen = !this.mode.needsBody || this.people.every((p) => this.inFrame(p));
+      this.seenAt = seen ? this.seenAt ?? t : null;
+      // In a small room there may be nowhere further back to go: ask for a while, then play anyway.
+      this.tight = seen && !this.people.every((p) => this.roomy(p)) && t - this.seenAt < 8;
+      const ok = seen && !this.tight;
       this.okSince = ok ? this.okSince ?? t : null;
       if (ok && t - this.okSince > 1 && t - this.since > 1.2) this.enter('count');
     } else if (this.phase === 'count') {
@@ -125,7 +135,7 @@ export class Session {
           g.beginPath(); g.roundRect(x - w / 2, H * 0.97 - h, w, h, 28); g.stroke(); g.setLineDash([]);
         }
         const msg = two ? '兩個人各站一邊，全身入鏡' : this.mode.needsFeet ? '往後站，從頭到腳都要入鏡' : '往後站，讓頭到膝蓋都入鏡';
-        this.banner(g, this.okSince ? '很好，準備開始' : msg);
+        this.banner(g, this.okSince ? '很好，準備開始' : this.tight ? '再退後一點，手舉高也要入鏡' : msg);
       } else this.banner(g, '把 iPad 固定好，準備開始');
     } else if (this.phase === 'count') {
       const f = (t - this.since) % 1, n = 3 - Math.floor(t - this.since);
@@ -136,7 +146,7 @@ export class Session {
       text(g, String(Math.ceil(6 - (t - this.since))), W / 2, H * 0.64, u * 0.18, { font: NUM, fill: C.sun });
     } else if (this.phase === 'end') {
       veil();
-      text(g, '時間到', W / 2, H / 2, u * 0.17);
+      text(g, this.left === 0 ? '時間到' : '比賽結束', W / 2, H / 2, u * 0.17);
     }
   }
 

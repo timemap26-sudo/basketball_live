@@ -35,6 +35,7 @@ const FX = {
   go: () => tone(990, 985, 0.42, 0.3, 'square'),
   buzzer: () => { tone(220, 216, 0.95, 0.35, 'sawtooth'); tone(277, 272, 0.95, 0.25, 'sawtooth'); },
   slam: () => { tone(120, 38, 0.38, 0.9); tone(330, 280, 0.5, 0.3, 'triangle', 0.02); hiss(700, 0.5, 0.25, 0.5); },
+  steal: () => { hiss(1800, 0.9, 0.12, 0.6); tone(240, 120, 0.12, 0.5); },
   cheer: () => { hiss(1100, 0.5, 1.9, 0.34, { rise: 0.25 }); hiss(2200, 0.7, 1.5, 0.16, { rise: 0.35 }); },
 };
 export function play(name) {
