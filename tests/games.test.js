@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ThreeMode } from '../js/modes/three.js';
 import { OneMode } from '../js/modes/one.js';
 import { ThreePoint } from '../js/modes/racks.js';
-import { pose } from '../js/logic/moves.js';
+import { pose, shotMove } from '../js/logic/moves.js';
 
 // Whole games without a screen: a scripted player, random team-mates and opponents, uneven camera frames.
 const W = 1180, H = 820;
@@ -71,19 +71,40 @@ test('one on one: a player who only stands there loses, and arms held up all gam
   assert.equal(us, 0); assert.ok(them > 15, `${them}`);
   for (let s = 1; s <= 8; s++) assert.equal(game(s * 37, { Mode: OneMode, script: () => ({ q: { R: [0.12, -1.08], L: [-0.12, -1.08] }, dx: 0 }) }).m.me.blocks, 0);
 });
-test('three-point contest: 25 balls, gold ones count double, 30 at most', () => {
-  const m = new ThreePoint({ level: 'normal', names: ['a'], turns: false });
-  m.session = { source: {}, left: 70 }; m.layout(W, H); m.begin(0); m.go(0);
-  const shot = { hand: 'R', x: 400, y: 200, speed: 6, lean: 0, elbow: 170, knee: 120 };
-  m.arms[0].det.T = 150;
-  let t = 0; const spots = [];
+const stroke = { hand: 'R', x: 400, y: 200, speed: 6, lean: 0, elbow: 170, knee: 120 };
+function contest(names = ['a'], turns = false) { const m = new ThreePoint({ level: 'normal', names, turns }); m.session = { source: {}, left: 70, phase: 'play' }; m.layout(W, H); m.begin(0); m.go(0); return m; }
+test('three-point contest: 25 balls from five spots, gold ones count double, 30 at most', () => {
+  const m = contest(); let t = 0, spots = [];
+  const run = (n) => { for (let k = 0; k < n; k++) { const x = m.cx, z = m.cz; t += 1 / 60; m.update(t, 1 / 60, [], false, true); assert.ok(Math.hypot(m.cx - x, m.cz - z) < 0.2, 'runs, never jumps'); assert.ok(Math.hypot(m.cx, m.cz) > 6.75, 'stays behind the line'); } };
   for (let i = 0; i < 27; i++) {
-    spots.push(m.spot);
-    assert.equal(m.over(), false || (i >= 25));
-    m.release({ ...shot, speed: i ? 6 * 1.2 : 6 }, 0, t); for (let k = 0; k < 150; k++) { t += 1 / 60; m.update(t, 1 / 60, [], false, true); }
+    assert.equal(m.over(), i >= 25);
+    if (i < 25) {
+      spots.push(m.spot);
+      const rim = m.at(0, 3.05, 0);
+      assert.ok(Math.abs(rim.x - W / 2) < 1 && rim.y > H * 0.2 && rim.y < H * 0.6, 'the rim is straight ahead');
+      for (let n = 0; n < 5; n++) { const q = m.slot(m.spot, n), s = m.at(q.x, q.y, q.z); assert.ok(s.x > 0 && s.x < W / 2 && s.y < H, `ball ${n} of the rack is in view`); }
+    }
+    m.release({ ...stroke, speed: i ? 7.2 : 6 }, t); run(150);
   }
   const [c] = m.summary().cards;
   assert.deepEqual([c.shots, c.made, c.score], [25, 25, 30]);
   assert.deepEqual(c.racks, [6, 6, 6, 6, 6]);
-  assert.deepEqual(spots.slice(0, 25), Array.from({ length: 25 }, (_, i) => Math.floor(i / 5)));
+  assert.deepEqual(spots, Array.from({ length: 25 }, (_, i) => Math.floor(i / 5)));
+});
+test('three-point contest: a shot on the run is not taken, and does not use up a ball', () => {
+  const m = contest(); let t = 0;
+  for (let i = 0; i < 5; i++) { m.release(stroke, t); if (i < 4) for (let k = 0; k < 90; k++) m.update(t += 1 / 60, 1 / 60, [], false, true); }
+  for (let k = 0; k < 50; k++) m.update(t += 1 / 60, 1 / 60, [], false, true);
+  assert.ok(m.running && m.place > 0 && m.place < 1);
+  m.release(stroke, t);
+  assert.equal(m.out, 5);
+});
+test('three-point contest: a real stroke empties the racks inside 70 seconds, two players keep their own score', () => {
+  const m = contest(['a', 'b'], true);
+  for (const turn of [0, 1]) {
+    m.begin(turn); m.go(0); let t = 100 * turn; const t0 = t;
+    while (!m.over() && t - t0 < 70) { t += 1 / 30; m.update(t, 1 / 30, [pose(shotMove((t - t0) % 2.3 + 0.2), { x: 500, y: 520, T: 150 })], true, true); }
+    assert.equal(m.out, 25);
+  }
+  assert.deepEqual(m.summary().cards.map((c) => c.shots), [25, 25]);
 });

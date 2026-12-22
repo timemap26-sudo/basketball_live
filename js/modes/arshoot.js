@@ -136,7 +136,7 @@ export class ArShoot {
       if (a.p && a.det.T) drawArm(g, a.p, a.det.T, a.det.hand, a.det.state === 'cool' ? C.sun : 'rgba(255,246,230,.75)');
     });
     drawHoop(g, h.x, h.y, h.w, 'back', this.fx);
-    for (const b of this.balls) if (b.state === 'net') drawBall(g, b.x, b.y, b.r1, b.rot, b.gold);
+    for (const b of this.balls) if (b.state === 'net') drawBall(g, b.x, b.y, b.r1, b.rot);
     drawHoop(g, h.x, h.y, h.w, 'front', this.fx);
     for (const b of this.balls) if (b.state !== 'net') {
       const f = b.state === 'air' ? clamp((t - b.t0) / (b.land - b.t0), 0, 1) : 1, r = lerp(b.r0, b.r1, f);
@@ -145,14 +145,14 @@ export class ArShoot {
         g.fillStyle = b.hot ? C.sun : C.line; g.beginPath(); g.arc(x, y, r * (0.3 + 0.6 * n / b.trail.length), 0, 7); g.fill();
       });
       g.globalAlpha = 1;
-      drawBall(g, b.x, b.y, r, b.rot, b.gold);
+      drawBall(g, b.x, b.y, r, b.rot);
     }
     this.arms.forEach((a) => {
       if (!a.p || !a.det.ball || a.det.state !== 'ready') return;
       const r = a.det.T * 0.24, wrist = (k) => { const q = a.p[k === 'R' ? J.wrR : J.wrL]; return { x: q.x, y: q.y + r * 0.6 }; };
       const ground = Math.min(H - r, Math.max(a.p[J.anL].y, a.p[J.anR].y) + r * 0.3);
       const b = a.bounce.at(t, wrist, ground, () => play('bounce')) ?? a.det.ball;
-      drawBall(g, b.x, b.y, r, b === a.det.ball ? 0 : t * 5, this.gold);
+      drawBall(g, b.x, b.y, r, b === a.det.ball ? 0 : t * 5);
     });
 
     const n = this.fx.note;
