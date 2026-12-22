@@ -2,7 +2,7 @@
 // Everything else asks the network first, so a new release shows up on the next visit.
 const BIG = 'basketball-big-v1', APP = 'basketball-app-v1';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-192.png', 'vendor/fonts/big-shoulders-display-latin-900-normal.woff2',
-  'js/main.js', 'js/source.js', 'js/session.js', 'js/draw.js', 'js/audio.js', 'js/recorder.js', 'js/store.js',
+  'js/main.js', 'js/source.js', 'js/session.js', 'js/draw.js', 'js/dunkscene.js', 'js/audio.js', 'js/recorder.js', 'js/store.js',
   'js/modes/arshoot.js', 'js/modes/dunk.js', 'js/modes/realhoop.js',
   'js/logic/geometry.js', 'js/logic/shot.js', 'js/logic/dunk.js', 'js/logic/hoop.js', 'js/logic/moves.js'];
 

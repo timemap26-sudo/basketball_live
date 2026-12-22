@@ -22,38 +22,78 @@ export function drawBall(g, x, y, r, rot = 0) {
   g.restore();
 }
 
+function net(g, w, ry, sway) {
+  const n = 7, rows = 4, depth = w * 0.85 * (1 + Math.abs(sway) * 0.25);
+  const at = (i, k) => {
+    const f = k / rows, half = (w / 2) * (1 - 0.42 * f), c = clamp((i + (k % 2) / 2) / n * 2 - 1, -1, 1);
+    return [c * half + sway * w * 0.28 * f * Math.sin(k * 1.3), Math.sqrt(1 - c * c) * ry * (1 - f * 0.4) + f * depth];
+  };
+  g.strokeStyle = 'rgba(255,250,240,.92)'; g.lineWidth = Math.max(1.3, w * 0.02);
+  g.beginPath();
+  for (let k = 0; k < rows; k++) for (let i = 0; i <= n; i++) {
+    const [a, b] = at(i, k);
+    for (const j of k % 2 ? [i, i + 1] : [i - 1, i]) if (j >= 0 && j <= n) { g.moveTo(a, b); g.lineTo(...at(j, k + 1)); }
+  }
+  g.stroke();
+}
+
+/**
+ * The hoop from the side, board on the right, in real proportions: board 4 rims wide, 2.35 high.
+ * (x, y) is the rim centre. bend tips the rim down in radians. floor draws the stand down to that y.
+ */
+export function drawSideHoop(g, x, y, w, layer, { bend = 0, sway = 0, flash = 0, rattle = 0, floor = null } = {}) {
+  const ry = w * 0.17, bx = w * 1.04;
+  // u: across the board (-1 near, 1 far), v: up from the rim, in rim widths
+  const on = (u, v) => [bx + u * w * 0.44 + rattle * w * v * 0.05, -v * w * (1 - u * 0.07) - u * w * 0.2];
+  const quad = (u0, u1, v0, v1) => { g.beginPath(); g.moveTo(...on(u0, v0)); g.lineTo(...on(u1, v0)); g.lineTo(...on(u1, v1)); g.lineTo(...on(u0, v1)); g.closePath(); };
+  g.save();
+  g.translate(x, y); g.lineCap = 'round'; g.lineJoin = 'round';
+  if (layer === 'back') {
+    if (floor !== null) {
+      const fy = floor - y, px = w * 2.75;
+      g.strokeStyle = '#0a1c42'; g.lineWidth = w * 0.2;
+      g.beginPath(); g.moveTo(bx + w * 0.1, w * 0.05); g.lineTo(px, w * 0.75); g.moveTo(bx + w * 0.1, -w * 0.9); g.lineTo(px, w * 0.1); g.stroke();
+      g.lineWidth = w * 0.34; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, fy); g.stroke();
+      g.strokeStyle = C.clay; g.lineWidth = w * 0.5; g.beginPath(); g.moveTo(px, fy - w * 1.9); g.lineTo(px, fy - w * 0.25); g.stroke();
+    }
+    quad(-1, 1, -0.33, 2.02);
+    g.fillStyle = `rgba(214,232,248,${0.3 + flash * 0.45})`; g.fill();
+    g.strokeStyle = C.line; g.lineWidth = w * 0.075; g.stroke();
+    quad(-0.36, 0.36, 0.06, 1.06); g.lineWidth = w * 0.05; g.stroke();
+    quad(-1, 1, -0.33, -0.2); g.fillStyle = C.clay; g.fill();
+    g.strokeStyle = C.clayDeep; g.lineWidth = w * 0.13;
+    g.beginPath(); g.moveTo(bx, 0); g.lineTo(w * 0.52, 0); g.stroke();
+  }
+  g.translate(bx, 0); g.rotate(-bend); g.translate(-bx, 0);
+  if (layer === 'back') {
+    g.strokeStyle = C.clayDeep; g.lineWidth = w * 0.07;
+    g.beginPath(); g.ellipse(0, 0, w / 2, ry, 0, Math.PI, 0); g.stroke();
+  } else {
+    net(g, w, ry, sway);
+    g.strokeStyle = '#ff5a2b'; g.lineWidth = w * 0.075;
+    g.beginPath(); g.ellipse(0, 0, w / 2, ry, 0, 0, Math.PI); g.stroke();
+  }
+  g.restore();
+}
+
 /** w is the rim width. Call with 'back', draw the ball, then call with 'front'. */
 export function drawHoop(g, x, y, w, layer, { sway = 0, dip = 0, flash = 0 } = {}) {
   const ry = w * 0.15;
   g.save();
   g.translate(x, y); g.lineCap = 'round'; g.lineJoin = 'round';
   if (layer === 'back') {
-    const bw = w * 2.3, bh = w * 1.5, by = -bh + w * 0.2;
+    const bw = w * 2.6, bh = w * 1.65, by = -bh + w * 0.2;
     g.fillStyle = `rgba(255,255,255,${0.3 + flash * 0.5})`;
     g.fillRect(-bw / 2, by, bw, bh);
     g.strokeStyle = C.line; g.lineWidth = w * 0.06; g.strokeRect(-bw / 2, by, bw, bh);
-    g.strokeStyle = C.clay; g.lineWidth = w * 0.05; g.strokeRect(-w * 0.42, -w * 0.78, w * 0.84, w * 0.64);
+    g.strokeStyle = C.clay; g.lineWidth = w * 0.05; g.strokeRect(-w * 0.46, -w * 0.86, w * 0.92, w * 0.7);
     g.fillStyle = C.clayDeep; g.fillRect(-w * 0.13, -w * 0.02, w * 0.26, w * 0.12);
     g.translate(0, dip * w);
     g.strokeStyle = C.clayDeep; g.lineWidth = w * 0.065;
     g.beginPath(); g.ellipse(0, 0, w / 2, ry, 0, Math.PI, 0); g.stroke();
   } else {
     g.translate(0, dip * w);
-    const n = 7, rows = 4, depth = w * 0.72 * (1 + Math.abs(sway) * 0.25);
-    const at = (i, k) => {
-      const f = k / rows, half = (w / 2) * (1 - 0.42 * f);
-      const u = (i + (k % 2) / 2) / n * 2 - 1;
-      const c = clamp(u, -1, 1);
-      return [c * half + sway * w * 0.28 * f * Math.sin(k * 1.3), Math.sqrt(1 - c * c) * ry * (1 - f * 0.4) + f * depth];
-    };
-    g.strokeStyle = 'rgba(255,250,240,.92)'; g.lineWidth = Math.max(1.4, w * 0.02);
-    g.beginPath();
-    for (let k = 0; k < rows; k++) for (let i = 0; i <= n; i++) {
-      const [a, b] = at(i, k);
-      const nx = k % 2 ? [i, i + 1] : [i - 1, i];
-      for (const j of nx) if (j >= 0 && j <= n) { g.moveTo(a, b); g.lineTo(...at(j, k + 1)); }
-    }
-    g.stroke();
+    net(g, w, ry, sway);
     g.strokeStyle = '#ff5a2b'; g.lineWidth = w * 0.07;
     g.beginPath(); g.ellipse(0, 0, w / 2, ry, 0, 0, Math.PI); g.stroke();
   }
@@ -162,10 +202,10 @@ export function paintArena(W, H) {
   }
   g.fillStyle = C.night; g.fillRect(0, fy - H * 0.05, W, H * 0.05);
   g.fillStyle = C.clay; g.fillRect(0, fy, W, H - fy);
-  g.fillStyle = C.blue; g.beginPath(); g.moveTo(W * 0.36, fy); g.lineTo(W * 0.64, fy); g.lineTo(W * 0.8, H); g.lineTo(W * 0.2, H); g.fill();
+  g.fillStyle = C.blue; g.beginPath(); g.moveTo(W * 0.42, H * 0.82); g.lineTo(W * 0.9, H * 0.82); g.lineTo(W * 0.98, H); g.lineTo(W * 0.34, H); g.closePath(); g.fill();
   g.strokeStyle = C.line; g.lineWidth = Math.max(3, W / 260); g.stroke();
   g.beginPath(); g.moveTo(0, fy); g.lineTo(W, fy); g.stroke();
-  g.beginPath(); g.ellipse(W / 2, H * 1.02, W * 0.3, H * 0.09, 0, Math.PI, 0); g.stroke();
+  g.beginPath(); g.ellipse(W * 0.38, H * 0.91, W * 0.1, H * 0.085, 0, Math.PI * 0.5, Math.PI * 1.5); g.stroke();
   return cv;
 }
 

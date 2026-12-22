@@ -38,11 +38,11 @@ export class ArShoot {
   }
 
   hoop() {
-    const { W, H } = this, w = Math.min(W * 0.17, H * 0.22) * DISTANCES[this.dist].scale;
+    const { W, H } = this, w = Math.min(W * 0.115, H * 0.15) * DISTANCES[this.dist].scale;
     this.rw = this.rw ? lerp(this.rw, w, 0.08) : w;
     const tx = this.duel ? W / 2 : W * (0.5 + 0.25 * this.side);
     this.hx = this.hx === undefined ? tx : lerp(this.hx, tx, 0.1);
-    return { x: this.hx, y: Math.max(H * 0.36, 160 + this.rw * 1.35), w: this.rw };
+    return { x: this.hx, y: Math.max(H * 0.33, 160 + this.rw * 1.5), w: this.rw };
   }
 
   update(t, dt, people, fresh, live) {
@@ -150,8 +150,8 @@ export class ArShoot {
     if (n && t - n.t < 1.3) {
       const f = t - n.t;
       g.globalAlpha = clamp((1.3 - f) * 3, 0, 1);
-      text(g, n.s, h.x, h.y + h.w * 1.25 - f * 20, Math.min(W * 0.055, 56), { fill: n.fill, stroke: C.night, max: 2 * Math.min(h.x - 12, W - h.x - 116) });
-      if (n.pts) text(g, `+${n.pts}`, h.x, h.y + h.w * 1.25 + 62 - f * 20, 72, { font: NUM, fill: C.line, stroke: C.clay });
+      text(g, n.s, h.x, h.y + h.w * 1.25 + 22 - f * 20, Math.min(W * 0.055, 56), { fill: n.fill, stroke: C.night, max: 2 * Math.min(h.x - 12, W - h.x - 116) });
+      if (n.pts) text(g, `+${n.pts}`, h.x, h.y + h.w * 1.25 + 84 - f * 20, 72, { font: NUM, fill: C.line, stroke: C.clay });
       g.globalAlpha = 1;
     }
     this.hud(g, t);

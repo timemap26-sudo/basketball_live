@@ -1,13 +1,14 @@
 import { J, ARM, body, clamp, lerp, smooth, mid } from '../logic/geometry.js';
 import { DunkDetector, DUNKS, judge } from '../logic/dunk.js';
-import { MOVES, MOVE_TIME, pose } from '../logic/moves.js';
-import { C, NUM, drawBall, drawHoop, drawFigure, paintArena, text, plate } from '../draw.js';
+import { dunkScene, SCENE_TIME } from '../dunkscene.js';
+import { C, NUM, drawBall, drawSideHoop, paintArena, text, plate } from '../draw.js';
 import { drawScore } from '../session.js';
 import { play } from '../audio.js';
 
 const ROUND = 3;          // dunks per player in a contest
 const TAPE = 42, TAPE_FPS = 24;
-const REPLAY = 3.1, SLOW = 0.36;
+const REPLAY = 3.6, SLOW = 0.36;
+const HOME = 0.27, RISE = 0.3, HANG = 0.42; // start spot, seconds up to the rim, seconds holding it
 
 /** The player's own picture is lifted off the floor and carried to the rim. */
 export class DunkMode {
@@ -15,18 +16,20 @@ export class DunkMode {
     Object.assign(this, { target, names, contest });
     this.players = 1;
     this.needsBody = true;
+    this.needsFeet = true;
     this.standAt = 0.5;
     this.cards = (contest ? names : [names[0]]).map((name) => ({ name, score: 0, dunks: [] }));
     this.simNext = 0;
   }
 
-  layout(W, H) { this.W = W; this.H = H; this.arena = null; this.tape = null; }
+  layout(W, H) { this.W = W; this.H = H; this.arena = null; this.tape = null; this.px = W * HOME; }
 
   begin(turn) {
     this.turn = turn;
     this.det = new DunkDetector();
-    this.fly = 0; this.dx = 0; this.fx = { sway: 0, dip: 0, flash: 0 };
-    this.ball = null; this.show = null; this.slamAt = -9; this.p = null; this.live = false;
+    this.px = (this.W ?? 0) * HOME; this.fly = 0; this.vy = 0; this.cam = { z: 1, x: 0, y: 0 };
+    this.fx = {}; this.dust = []; this.trail = []; this.flight = null;
+    this.ball = null; this.show = null; this.slamAt = -9; this.p = null; this.live = false; this.foot = null; this.midX = null;
   }
   go() { this.det.reset(); this.live = true; }
   get card() { return this.cards[this.contest ? this.turn : 0]; }
@@ -35,16 +38,34 @@ export class DunkMode {
   /** For the no-camera demo. */
   simMove() { const k = Object.keys(DUNKS); return this.target ?? k[this.simNext++ % k.length]; }
 
-  hoop() {
-    const { W, H } = this, w = Math.min(W * 0.21, H * 0.25);
-    return { x: W / 2, y: Math.max(H * 0.33, w * 1.5 + 16), w };
+  get cut() { return this.session.source.canCut && !this.plain; }
+  /** Torso length everyone is drawn at, however far they stand. A torso is about 50 cm, a rim 45. */
+  get T() { return Math.min(this.H * 0.115, this.W * 0.13); }
+  get floor() { return this.H * 0.93; }
+  get k() { return this.cut ? clamp(this.T / (this.det.T || this.T), 0.3, 2.2) : 1; }
+
+  rim() {
+    const { W, T } = this;
+    if (this.cut || !this.p) return { x: W * 0.63, y: this.floor - 5.4 * T, w: T };
+    // Camera picture as background: the hoop hangs over the player and comes down to the hand.
+    const b = body(this.p), D = this.det.T || b.T, a = this.near ?? 0, h = this.hand();
+    return { x: lerp(b.sh.x + 1.5 * D, h.x, a), y: lerp(Math.max(b.sh.y - 2.1 * D, D * 2.2), b.sh.y - 0.72 * D, a), w: D };
   }
 
-  /** Stage → arena. The player is drawn a little smaller, standing on the arena floor. */
-  get k() { return this.session.source.canCut && !this.plain ? 0.74 : 1; }
+  /** Stage → arena: same size for everyone, feet on the arena floor, then lifted by the flight. */
   view(q) {
-    const { W, H, k } = this, foot = k < 1 ? H * 0.98 : H;
-    return { x: W / 2 + (q.x - W / 2) * k + this.dx, y: foot + (q.y - H) * k - this.fly };
+    if (!this.cut) return q;
+    return { x: this.px + (q.x - (this.midX ?? q.x)) * this.k, y: this.floor + (q.y - (this.foot ?? q.y)) * this.k - this.fly };
+  }
+
+  /** The hand with the ball. The rim is on the right, so the left only counts when it is clearly the one. */
+  reach() { return this.p[J.wrL].y < this.p[J.wrR].y - 0.5 * (this.det.T || this.T) ? 'L' : 'R'; }
+
+  /** Where the ball sits, in stage pixels: between two hands, or cupped past one wrist. */
+  hand(side = this.reach()) {
+    const q = this.p, T = this.det.T || body(q).T, a = ARM[side];
+    if (Math.hypot(q[J.wrL].x - q[J.wrR].x, q[J.wrL].y - q[J.wrR].y) < 0.75 * T) { const m = mid(q[J.wrL], q[J.wrR]); return { x: m.x, y: m.y - 0.08 * T }; }
+    return { x: q[a.wr].x + (q[a.wr].x - q[a.el].x) * 0.38, y: q[a.wr].y + (q[a.wr].y - q[a.el].y) * 0.38 };
   }
 
   update(t, dt, people, fresh, live) {
@@ -54,47 +75,101 @@ export class DunkMode {
     if (fresh && people[0]) {
       this.p = people[0]; this.seen = t;
       const e = this.det.update(this.p, t);
+      this.measure();
       if (live && !(this.show && t - this.show.t < REPLAY)) this.on(e, t);
     }
     if (t - (this.seen ?? t) > 1) this.p = null;
+    this.move(t, dt);
+    this.moveBall(t, dt);
 
-    const h = this.hoop(), aloft = t - this.slamAt < 0.55;
-    const flying = live && this.p && (this.det.state === 'air' || aloft) && !(this.show && t - this.show.t > 0.6);
-    if (flying) {
-      const b = body(this.p), a = ARM[this.det.state === 'air' ? this.reach() : this.det.hand], k = this.k, T = this.det.T;
-      const sh = this.p[a.sh], foot = k < 1 ? this.H * 0.98 : this.H;
-      const up = foot + (b.sh.y - 1.12 * T - this.H) * k - h.y;
-      const side = this.W / 2 + (sh.x - this.W / 2) * k - h.x;
-      if (!aloft) { this.fly = lerp(this.fly, Math.max(0, up), 1 - Math.exp(-dt * 9)); }
-      this.dx = lerp(this.dx, -side, 1 - Math.exp(-dt * 9));
-    } else {
-      this.drop = this.fly > 1 ? (this.drop ?? 0) + dt * this.H * 5 : 0;
-      this.fly = Math.max(0, this.fly - this.drop * dt);
-      this.dx *= Math.exp(-dt * 6);
-    }
-
-    if (this.ball) {
-      const b = this.ball;
-      b.vy += this.H * 2.6 * dt * (b.y < h.y + h.w * 0.6 ? 0.5 : 1);
-      b.y += b.vy * dt; b.x = lerp(b.x, h.x, 0.2); b.rot += dt * 5;
-      const floor = this.H * 0.93;
-      if (b.y > floor && b.vy > 0) { b.y = floor; b.vy *= -0.55; if (b.vy < -120) play('bounce'); }
-    }
-    this.fx.dip = Math.sin((t - this.slamAt) * 38) * 0.16 * Math.exp(-(t - this.slamAt) * 5) + (aloft ? 0.05 : 0);
-    this.fx.sway = Math.sin((t - this.slamAt) * 13) * 1.3 * Math.exp(-(t - this.slamAt) * 2.4);
-    this.fx.flash = Math.exp(-(t - this.slamAt) * 4);
+    const since = t - this.slamAt;
+    this.fx = {
+      bend: since < HANG ? 0.34 * smooth(since / 0.07) : 0.3 * Math.exp(-(since - HANG) * 5) * Math.cos((since - HANG) * 34),
+      rattle: Math.sin(since * 46) * Math.exp(-since * 4), sway: Math.sin(since * 13) * 1.3 * Math.exp(-since * 2.4),
+      flash: Math.exp(-since * 5), floor: this.cut ? this.floor : null,
+    };
+    for (const d of this.dust) { d.x += d.vx * dt; d.y += d.vy * dt; d.a -= dt * 1.7; }
+    this.dust = this.dust.filter((d) => d.a > 0);
     if (this.show && t - this.show.t > REPLAY + 2.6) { this.show = null; this.ball = null; }
   }
 
-  reach() { return this.p[J.wrL].y < this.p[J.wrR].y - 0.2 * this.det.T ? 'L' : 'R'; }
+  /** Standing position and foot line, learned while on the ground. */
+  measure() {
+    const p = this.p, T = this.det.T, hipX = mid(p[J.hipL], p[J.hipR]).x;
+    if (this.det.state === 'air' || this.det.state === 'slam') return;
+    const seen = Math.min(p[J.anL].v ?? 1, p[J.anR].v ?? 1) > 0.4;
+    const foot = seen ? Math.max(p[J.anL].y, p[J.anR].y) + 0.1 * T : (this.det.ground ?? body(p).hip.y) + 1.75 * T;
+    this.midX = this.midX === null ? hipX : lerp(this.midX, hipX, 0.15);
+    this.foot = this.foot === null ? foot : lerp(this.foot, foot, 0.12);
+  }
+
+  move(t, dt) {
+    const { T, k } = this, since = t - this.slamAt, f = this.flight;
+    this.near = lerp(this.near ?? 0, f ? 1 : 0, 1 - Math.exp(-dt * (f ? 12 : 5)));
+    if (f && this.p && this.cut) {
+      const rim = this.rim(), a = ARM[f.hand ?? this.reach()], sh = this.p[a.sh], wr = this.p[a.wr], D = this.det.T;
+      const lean = wr.y < sh.y ? clamp(wr.x - sh.x, -0.1 * D, 0.6 * D) : 0.1 * D;
+      const toX = rim.x - (sh.x + lean - this.midX) * k;                     // hand over the ring
+      const base = this.floor + (sh.y - this.foot) * k;
+      const toY = Math.max(0, base - 1.12 * T - (rim.y - 0.42 * T));          // a raised hand clears it by a ball
+      if (!f.slam) {
+        const u = clamp((t - f.t) / RISE, 0, 1), up = 1 - (1 - u) ** 2;       // slows toward the top, as gravity makes it
+        this.px = lerp(f.x, toX, u); this.fly = toY * up - Math.max(0, t - f.t - RISE - 0.35) * T * 0.35;
+        if (this.det.state !== 'air' && this.det.state !== 'slam') this.fall();
+      } else if (since < HANG) {
+        // Holding the rim: the wrist stays on it while the arm bends, within what an arm can do.
+        const grip = this.floor + (wr.y - this.foot) * k - (rim.y + 0.06 * T);
+        const goal = clamp(grip, f.fly - 0.12 * T, f.fly + 0.55 * T) + Math.sin(since * 12) * T * 0.03;
+        const e = 1 - Math.exp(-dt * 16);
+        f.x1 ??= toX; // arms coming down must not drag the body through the net
+        this.fly = lerp(this.fly, goal, e); this.px = lerp(this.px, f.x1 + Math.sin(since * 7) * T * 0.1, e);
+      } else this.fall();
+    } else {
+      if (f && since > HANG && (f.slam || this.det.state === 'wait')) this.flight = null;
+      if (this.fly > 0) {
+        this.vy += this.H * 3 * dt; this.fly -= this.vy * dt;
+        if (this.fly <= 0) { this.fly = 0; this.landedAt = t; this.puff(this.px); play('bounce'); }
+      } else if (t - (this.landedAt ?? -9) > 0.5) this.px = lerp(this.px, this.W * HOME, 1 - Math.exp(-dt * 4));
+    }
+    // The camera goes up with the player.
+    const near = this.cut && (this.flight || this.fly > T * 0.6), rim = this.rim(), e = 1 - Math.exp(-dt * (near ? 7 : 3.2)), c = this.cam;
+    c.z = lerp(c.z, near ? 1.45 : 1, e);
+    c.x = lerp(c.x || this.W / 2, near ? rim.x - 0.5 * T : this.W / 2, e); c.y = lerp(c.y || this.H / 2, near ? rim.y + 0.7 * T : this.H / 2, e);
+  }
+  fall() { this.flight = null; this.vy = 0; }
+
+  puff(x) {
+    for (let i = 0; i < 12; i++) { const s = i % 2 ? 1 : -1; this.dust.push({ x: x + s * 12, y: this.floor, vx: s * (40 + Math.random() * 150), vy: -Math.random() * 50, a: 0.7, r: 5 + Math.random() * 9 }); }
+  }
+
+  moveBall(t, dt) {
+    const b = this.ball, h = this.rim();
+    if (b) {
+      const u = (t - b.t) / 0.07;
+      if (u < 1) { b.x = lerp(b.x0, h.x, u); b.y = lerp(b.y0, h.y, u); } else {
+        const inNet = b.y < h.y + h.w * 0.85;
+        b.vy += this.H * 2.6 * dt; if (inNet) b.vy = Math.min(b.vy, this.H * 0.95);
+        b.y += b.vy * dt; if (!inNet) b.x -= h.w * 0.5 * dt;
+        const floor = (this.cut ? this.floor : this.H) - h.w * 0.25;
+        if (b.y > floor && b.vy > 0) { b.y = floor; b.vy *= -0.6; if (b.vy < -150) play('bounce'); }
+      }
+      b.rot += dt * 5;
+    } else if (this.p && this.flight) {
+      const q = this.view(this.hand());
+      this.trail.push({ x: q.x, y: q.y, t });
+    }
+    this.trail = this.trail.filter((q) => t - q.t < 0.16);
+  }
 
   on(e, t) {
     if (!e) return;
-    if (e.type === 'takeoff') { this.show = null; this.ball = null; this.drop = 0; play('throw'); }
+    if (e.type === 'takeoff') { this.show = null; this.ball = null; this.flight = { t, x: this.px }; this.vy = 0; this.puff(this.px); play('throw'); }
     if (e.type === 'slam') {
-      const h = this.hoop();
+      const side = this.reach(), at = this.view(this.hand(side));
       this.slamAt = t;
-      this.ball = { x: h.x, y: h.y, vy: this.H * 0.9, rot: 0 };
+      this.flight ??= { t, x: this.px };
+      Object.assign(this.flight, { slam: true, hand: side, fly: this.fly });
+      this.ball = { t, x0: at.x, y0: at.y, x: at.x, y: at.y, vy: this.H * 0.8, rot: 0 };
       play('slam');
     }
     if (e.type === 'result') {
@@ -109,7 +184,7 @@ export class DunkMode {
 
   // ---- drawing ----
   draw(g, t) {
-    const { W, H } = this, s = this.session;
+    const { W } = this, s = this.session;
     const replaying = this.show?.tape && t - this.show.t > 0.45 && t - this.show.t < REPLAY;
     if (replaying) this.playback(g, t); else { this.scene(g, t); this.record(t); }
     if (this.show && !this.show.tape && t - this.show.t > 0.42) this.show.tape = this.cutTape(t);
@@ -120,52 +195,47 @@ export class DunkMode {
   }
 
   scene(g, t) {
-    const { W, H } = this, src = this.session.source, h = this.hoop(), cut = src.canCut && !this.plain;
-    const shake = Math.exp(-(t - this.slamAt) * 7) * 13 * (t > this.slamAt ? 1 : 0);
+    const { W, H, cut, T } = this, src = this.session.source, h = this.rim(), since = t - this.slamAt;
+    const shake = since > 0 ? Math.exp(-since * 8) * 11 : 0, c = this.cam;
     g.save();
-    g.translate(Math.sin(t * 91) * shake, Math.cos(t * 77) * shake);
     if (cut) {
+      const hw = W / 2 / c.z, hh = H / 2 / c.z;
+      g.translate(W / 2 + Math.sin(t * 91) * shake, H / 2 + Math.cos(t * 77) * shake); g.scale(c.z, c.z);
+      g.translate(-clamp(c.x || W / 2, hw, W - hw), -clamp(c.y || H / 2, hh, H - hh));
       this.arena ??= paintArena(Math.round(W), Math.round(H));
       g.drawImage(this.arena, -14, -14, W + 28, H + 28);
-    }
-    if (!cut) {
-      // Whole camera picture: the rim comes down to the player instead.
-      src.drawScene(g);
-    }
-    const hy = cut ? h.y : h.y + this.fly, hx = cut ? h.x : h.x - this.dx;
-    drawHoop(g, hx, hy, h.w, 'back', this.fx);
-    const over = this.fly > 20;
+      this.flashes(g, since);
+    } else src.drawScene(g);
+
+    drawSideHoop(g, h.x, h.y, h.w, 'back', this.fx);
+    if (this.ball) drawBall(g, this.ball.x, this.ball.y, h.w * 0.26, this.ball.rot);
+    drawSideHoop(g, h.x, h.y, h.w, 'front', this.fx);
     if (cut) {
-      const v = this.view({ x: 0, y: 0 });
-      const shadow = this.p ? this.view(mid(this.p[J.hipL], this.p[J.hipR])).x : W / 2;
-      const f = clamp(this.fly / (H * 0.4), 0, 1);
+      const f = clamp(this.fly / (2.4 * T), 0, 1);
       g.fillStyle = `rgba(10,20,50,${0.45 - f * 0.25})`;
-      g.beginPath(); g.ellipse(shadow, H * 0.955, W * 0.09 * (1 - f * 0.4), H * 0.014, 0, 0, 7); g.fill();
-      if (over && t > this.slamAt + 0.1) this.streaks(g, shadow, t);
-      const player = () => { g.save(); g.translate(v.x, v.y); g.scale(this.k, this.k); src.drawPlayer(g); g.restore(); };
-      if (this.ball) drawBall(g, this.ball.x, this.ball.y, h.w * 0.27, this.ball.rot);
-      drawHoop(g, hx, hy, h.w, 'front', this.fx);
-      player();
-    } else {
-      if (this.ball) drawBall(g, hx, this.ball.y + this.fly, h.w * 0.27, this.ball.rot);
-      drawHoop(g, hx, hy, h.w, 'front', this.fx);
+      g.beginPath(); g.ellipse(this.px, this.floor, T * (1 - f * 0.4), T * 0.13, 0, 0, 7); g.fill();
+      for (const d of this.dust) { g.fillStyle = `rgba(255,246,230,${d.a * 0.6})`; g.beginPath(); g.arc(d.x, d.y, d.r * (1.6 - d.a), 0, 7); g.fill(); }
+      const v = this.view({ x: 0, y: 0 });
+      g.save(); g.translate(v.x, v.y); g.scale(this.k, this.k); src.drawPlayer(g); g.restore();
     }
     if (this.p && !this.ball) {
-      const T = this.det.T || body(this.p).T, q = this.p, k = this.k;
-      const near = Math.hypot(q[J.wrL].x - q[J.wrR].x, q[J.wrL].y - q[J.wrR].y) < 0.75 * T;
-      const a = ARM[this.reach()], end = near ? mid(q[J.wrL], q[J.wrR]) : { x: q[a.wr].x + (q[a.wr].x - q[a.el].x) * 0.35, y: q[a.wr].y + (q[a.wr].y - q[a.el].y) * 0.35 };
-      const b = cut ? this.view(end) : end;
-      drawBall(g, b.x, b.y, T * 0.23 * k, t * 2);
+      const b = this.view(this.hand()), r = 0.25 * (cut ? T : this.det.T || T);
+      this.trail.forEach((q) => { g.globalAlpha = 0.3 * (1 - (t - q.t) / 0.16); g.fillStyle = C.ball; g.beginPath(); g.arc(q.x, q.y, r * 0.85, 0, 7); g.fill(); });
+      g.globalAlpha = 1;
+      drawBall(g, b.x, b.y, r, t * 2);
     }
     g.restore();
   }
 
-  streaks(g, x, t) {
-    const { H } = this;
-    g.strokeStyle = 'rgba(255,207,51,.55)'; g.lineCap = 'round';
-    for (let i = 0; i < 9; i++) {
-      const o = (i - 4) * 26, y = H * (0.5 + 0.42 * ((i * 0.37 + t * 2.1) % 1));
-      g.lineWidth = 3 + (i % 3) * 2; g.beginPath(); g.moveTo(x + o, y); g.lineTo(x + o, y + 50 + this.fly * 0.25); g.stroke();
+  /** Cameras going off in the stands. */
+  flashes(g, since) {
+    if (since < 0 || since > 0.9) return;
+    for (let i = 0; i < 26; i++) {
+      const a = Math.sin(clamp((since - (i % 9) * 0.07) / 0.16, 0, 1) * Math.PI);
+      if (a <= 0) continue;
+      const x = ((i * 0.6180) % 1) * this.W, y = this.H * (0.2 + 0.46 * ((i * 0.7548) % 1));
+      g.fillStyle = `rgba(255,255,255,${a * 0.25})`; g.beginPath(); g.arc(x, y, this.T * 0.22, 0, 7); g.fill();
+      g.fillStyle = `rgba(255,255,255,${a})`; g.beginPath(); g.arc(x, y, this.T * 0.06, 0, 7); g.fill();
     }
   }
 
@@ -188,13 +258,12 @@ export class DunkMode {
   playback(g, t) {
     const { W, H } = this, { tape } = this.show, u = t - this.show.t - 0.45;
     if (!tape.length) { this.scene(g, t); return; }
-    const from = Math.max(tape[0].t, this.slamAt - 0.62), at = from + u * SLOW;
+    const from = Math.max(tape[0].t, this.slamAt - 0.52), at = from + u * SLOW;
     let f = tape[0];
     for (const x of tape) if (x.t <= at) f = x;
-    const z = 1 + 0.3 * smooth(u / 1.4), h = this.hoop();
+    const z = 1 + 0.12 * smooth(u / 1.6);
     g.save();
-    g.translate(W / 2, H * 0.42); g.scale(z, z); g.translate(-lerp(W / 2, h.x, 0.6), -lerp(H * 0.42, h.y + h.w * 0.5, smooth(u / 1.4)));
-    g.fillStyle = C.night; g.fillRect(-W, -H, W * 3, H * 3);
+    g.translate(W / 2, H * 0.4); g.scale(z, z); g.translate(-W / 2, -H * 0.4);
     g.drawImage(f.c, 0, 0, W, H);
     g.restore();
     g.fillStyle = C.night; g.fillRect(0, H - 74, W, 74);
@@ -203,7 +272,7 @@ export class DunkMode {
 
   verdict(g, t) {
     const { W, H, show } = this, u = t - show.t, name = DUNKS[show.kind].name, size = Math.min(W * 0.11, H * 0.14);
-    if (u < 0.45) { text(g, name, W / 2, H * 0.66, size * (1 + 0.5 * Math.exp(-u * 9)), { fill: C.sun, stroke: C.night, max: W * 0.9 }); return; }
+    if (u < 0.45) { text(g, name, W / 2, H * 0.84, size * (1 + 0.5 * Math.exp(-u * 9)), { fill: C.sun, stroke: C.night, max: W * 0.9 }); return; }
     if (u < REPLAY) { text(g, name, 26, H - 36, 34, { align: 'left' }); return; } // keep the replay clear
     const v = u - REPLAY, y = H * 0.6;
     text(g, name, W / 2, y, size, { fill: C.sun, stroke: C.night, max: W * 0.9 });
@@ -224,14 +293,11 @@ export class DunkMode {
   lesson(g, t) {
     const { W, H } = this, kind = this.target;
     if (this.session.phase === 'play' && !this.p) { this.session.banner(g, '看不到你，回到畫面中間'); return; }
-    if (!kind || this.det.state === 'air') return;
-    const w = Math.min(210, W * 0.27), h = w * 1.42, x = W - w - 14, y = 14 + (W < 700 ? 60 : 0);
-    plate(g, x, y, w, h, 'rgba(255,246,230,.94)', 8);
-    const T = w * 0.2, p = pose(MOVES[kind]((t * 0.55) % MOVE_TIME), { x: x + w / 2, y: y + h * 0.565, T });
-    drawFigure(g, p, T, { shirt: C.clay });
-    const near = Math.hypot(p[J.wrL].x - p[J.wrR].x, p[J.wrL].y - p[J.wrR].y) < 0.7 * T, m = near ? mid(p[J.wrL], p[J.wrR]) : p[J.wrL].y < p[J.wrR].y - T * 0.6 ? p[J.wrL] : p[J.wrR];
-    drawBall(g, m.x, m.y, T * 0.23);
-    text(g, DUNKS[kind].name, x + w / 2, y + h - 22, 22, { fill: C.ink, max: w - 16 });
+    if (!kind || this.det.state === 'air' || this.flight) return;
+    const w = Math.min(196, W * 0.21), h = w * 1.36, x = 14, y = 160;
+    plate(g, x, y, w, h, C.night, 8);
+    dunkScene(g, kind, (t * 0.6) % SCENE_TIME, { x: x + w * 0.24, rimX: x + w * 0.6, floor: y + h * 0.82, T: w * 0.115, shirt: C.clay });
+    text(g, DUNKS[kind].name, x + w / 2, y + h - 19, 21, { max: w - 16 });
   }
 
   summary() {

@@ -42,8 +42,9 @@ legend{font-weight:800;font-size:18px;padding:0;margin-bottom:8px}
 .names{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .names input{width:100%;min-height:54px;border:0;border-radius:8px;padding:8px 16px;font-size:20px;font-weight:800;background:var(--line);color:var(--ink);-webkit-user-select:text;user-select:text}
 .dunks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.dunks button{background:var(--line);color:var(--ink);padding:0 12px 14px;text-align:left;display:grid;align-content:start}
-.dunks canvas{width:100%;aspect-ratio:1/1.05;display:block}
+.dunks button{background:var(--line);color:var(--ink);padding:0 0 14px;overflow:hidden;text-align:left;display:grid;align-content:start}
+.dunks canvas{width:100%;aspect-ratio:1/1.05;display:block;margin-bottom:10px}
+.dunks b,.dunks small{padding:0 12px}
 .dunks b{font-size:20px;line-height:1.2}.dunks small{font-size:14px;font-weight:500;line-height:1.35;margin-top:3px}
 .dunks button[aria-pressed=true]{background:var(--sun);outline:5px solid var(--night)}
 footer{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap}

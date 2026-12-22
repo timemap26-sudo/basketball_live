@@ -70,6 +70,19 @@ for (const kind of Object.keys(DUNKS)) for (const fps of [15, 24, 30, 60]) {
   });
 }
 
+test('a windmill slams on the second time over the top, a single lap still counts', () => {
+  const run = (move) => {
+    const d = new DunkDetector(), ev = [];
+    for (let t = 0; t < MOVE_TIME; t += 1 / 30) { const e = d.update(pose(move(t), place), t); if (e) ev.push({ ...e, t }); }
+    return ev.filter((e) => e.type !== 'takeoff');
+  };
+  const [slam, res] = run(MOVES.windmill);
+  assert.ok(slam.type === 'slam' && slam.t > 1.15, String(slam.t));
+  assert.equal(res.kind, 'windmill');
+  const lap = (t) => { const a = Math.PI / 2 - Math.min(1, Math.max(0, (t - 0.35) / 0.7)) * Math.PI * 1.9; return { R: [Math.cos(a) * 1.08, Math.sin(a) * 1.08] }; };
+  assert.deepEqual(run(lap).map((e) => e.kind ?? e.type), ['slam', 'windmill']);
+});
+
 test('a jump with the hands down, or a shot follow-through, is not a dunk', () => {
   const d = new DunkDetector();
   for (let t = 0; t < 5; t += 1 / 30) {
