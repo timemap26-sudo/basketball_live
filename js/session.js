@@ -76,7 +76,7 @@ export class Session {
   inFrame(p) {
     if (!p) return false;
     const ok = (i, v) => p[i].v > v && p[i].x > 0 && p[i].x < this.W && p[i].y > 0 && p[i].y < this.H * 1.02;
-    return [J.nose, J.shL, J.shR].every((i) => ok(i, 0.5)) && [J.hipL, J.hipR].every((i) => ok(i, 0.35));
+    return [J.nose, J.shL, J.shR].every((i) => ok(i, 0.5)) && [J.hipL, J.hipR, ...(this.mode.needsFeet ? [J.anL, J.anR] : [])].every((i) => ok(i, 0.35));
   }
 
   frame() {
@@ -124,7 +124,7 @@ export class Session {
           g.strokeStyle = ok ? C.sun : C.line; g.lineWidth = 6; g.setLineDash(ok ? [] : [22, 16]);
           g.beginPath(); g.roundRect(x - w / 2, H * 0.97 - h, w, h, 28); g.stroke(); g.setLineDash([]);
         }
-        const msg = two ? '兩個人各站一邊，全身入鏡' : '往後站，讓頭到膝蓋都入鏡';
+        const msg = two ? '兩個人各站一邊，全身入鏡' : this.mode.needsFeet ? '往後站，從頭到腳都要入鏡' : '往後站，讓頭到膝蓋都入鏡';
         this.banner(g, this.okSince ? '很好，準備開始' : msg);
       } else this.banner(g, '把 iPad 固定好，準備開始');
     } else if (this.phase === 'count') {

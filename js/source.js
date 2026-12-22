@@ -162,6 +162,13 @@ export class CameraSource {
     const g = c.getContext('2d');
     g.globalCompositeOperation = 'copy'; g.drawImage(m, 0, 0, cw, ch);
     g.globalCompositeOperation = 'source-in'; g.drawImage(this.snap, 0, 0);
+    // Legs cut by the bottom of the picture fade out instead of ending in a straight line.
+    const p = this.poses[0];
+    if (p && Math.max(p[J.anL].y, p[J.anR].y) > this.toStage(0, 0.985).y) {
+      const f = g.createLinearGradient(0, ch * 0.88, 0, ch);
+      f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(1, '#000');
+      g.globalCompositeOperation = 'destination-out'; g.fillStyle = f; g.fillRect(0, ch * 0.88, cw, ch * 0.12);
+    }
     this.cutout = c;
   }
 
@@ -220,4 +227,3 @@ export class SimSource {
   get canCut() { return this.poses.length > 0; }
   close() {}
 }
-export { J };

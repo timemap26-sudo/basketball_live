@@ -5,10 +5,10 @@ import { DunkMode } from './modes/dunk.js';
 import { RealHoop } from './modes/realhoop.js';
 import { DUNKS } from './logic/dunk.js';
 import { DISTANCES, LEVELS } from './logic/shot.js';
-import { MOVES, MOVE_TIME, pose } from './logic/moves.js';
-import { J, mid, clamp, smooth } from './logic/geometry.js';
+import { dunkScene, SCENE_TIME } from './dunkscene.js';
+import { clamp } from './logic/geometry.js';
 import { rgbToHsv } from './logic/hoop.js';
-import { C, drawFigure, drawBall, drawHoop } from './draw.js';
+import { C } from './draw.js';
 import { unlock, sound } from './audio.js';
 import { saveVideo, Recorder } from './recorder.js';
 import { load, save } from './store.js';
@@ -261,53 +261,32 @@ $('saveVideo').onclick = () => file && saveVideo(file);
 
 // ---------- puppets on the menu ----------
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const ballAt = (p, T) => {
-  const near = Math.hypot(p[J.wrL].x - p[J.wrR].x, p[J.wrL].y - p[J.wrR].y) < 0.7 * T;
-  return near ? mid(p[J.wrL], p[J.wrR]) : p[J.wrL].y < p[J.wrR].y - 0.6 * T ? p[J.wrL] : p[J.wrR];
-};
 function sizeUp(cv) {
   const k = Math.min(devicePixelRatio || 1, 2), W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * k) || cv.height !== Math.round(H * k)) { cv.width = Math.round(W * k); cv.height = Math.round(H * k); }
   const g = cv.getContext('2d'); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H);
   return [g, W, H];
 }
-const SLAM = { one: 1.2, two: 1.2, tomahawk: 1.28, reverse: 1.25, windmill: 1.3, spin: 1.3, legs: 1.4 };
 const KINDS = Object.keys(DUNKS);
 function hero(t) {
   const [g, W, H] = sizeUp($('hero'));
   const tall = W <= 860 || H > W, cx = tall ? W * 0.5 : W * 0.76, floor = tall ? H * 0.43 : H * 0.9;
-  const T = tall ? Math.min(H * 0.064, W * 0.13) : Math.min(H * 0.135, W * 0.1), rw = T * 1.55;
+  const T = tall ? Math.min(H * 0.055, W * 0.13) : Math.min(H * 0.125, W * 0.075);
   // A painted half court seen from the baseline: clay, blue key, cream lines.
   g.strokeStyle = C.line; g.lineWidth = Math.max(4, T * 0.07);
   g.fillStyle = C.clayDeep; g.fillRect(0, 0, W, floor - T * 0.9);
   g.fillStyle = C.blue; g.beginPath(); g.moveTo(cx - T * 1.9, floor - T * 0.9); g.lineTo(cx + T * 1.9, floor - T * 0.9); g.lineTo(cx + T * 3.4, H); g.lineTo(cx - T * 3.4, H); g.closePath(); g.fill(); g.stroke();
   if (tall) { g.fillStyle = C.clay; g.fillRect(0, floor + T * 0.7, W, H); g.beginPath(); g.moveTo(0, floor + T * 0.7); g.lineTo(W, floor + T * 0.7); g.stroke(); }
   g.beginPath(); g.moveTo(0, floor - T * 0.9); g.lineTo(W, floor - T * 0.9); g.stroke();
-  g.fillStyle = C.night; g.fillRect(cx - T * 0.14, floor - T * 4.9, T * 0.28, T * 4);
-  const len = 4.2, n = Math.floor(t / len), kind = KINDS[(n + 4) % KINDS.length], u = calm.matches ? 1.12 : t % len;
-  const q = MOVES[kind](Math.min(u, MOVE_TIME)), hy = floor - T * 4.35, s = SLAM[kind];
-  const rise = 1.15 * smooth((u - 0.6) / 0.4) * (1 - smooth((u - s - 0.35) / 0.35));
-  const p = pose({ ...q, lift: Math.max(q.lift, rise) }, { x: cx, y: floor - T * 1.66, T });
-  const after = u - s, wob = after > 0 ? Math.exp(-after * 3) : 0;
-  const fx = { dip: Math.sin(after * 34) * 0.12 * wob, sway: Math.sin(after * 12) * wob * 1.2, flash: wob };
-  drawHoop(g, cx, hy, rw, 'back', fx);
-  if (after > 0 && after < 1.6) {
-    let y = hy + after * T * 3 + after * after * T * 9; const fl = floor - T * 0.25;
-    if (y > fl) y = fl - Math.abs(Math.sin((after - 0.55) * 5)) * T * Math.exp(-after);
-    drawBall(g, cx, y, rw * 0.27, after * 4);
-  }
-  drawHoop(g, cx, hy, rw, 'front', fx);
-  drawFigure(g, p, T, { shirt: C.sun, num: '1' });
-  if (after <= 0 || after >= 1.9) { const b = ballAt(p, T); drawBall(g, b.x, b.y - T * 0.1, rw * 0.27, t * 2); }
+  const len = SCENE_TIME + 0.7, kind = KINDS[(Math.floor(t / len) + 2) % KINDS.length];
+  dunkScene(g, kind, calm.matches ? 1.17 : t % len, { x: cx - T * (tall ? 2.7 : 1.7), rimX: cx + T * 0.4, floor, T, shirt: C.sun, stand: true });
 }
 function lessons(t) {
   document.querySelectorAll('#setupBody canvas').forEach((cv, i) => {
-    const [g, W, H] = sizeUp(cv), T = W * 0.21;
-    const free = cv.dataset.move === 'free', kind = free ? KINDS[Math.floor(t / 4) % KINDS.length] : cv.dataset.move;
-    const u = calm.matches ? 1.0 : ((free ? t % 4 : t + i * 0.4) * 0.65) % MOVE_TIME;
-    const p = pose(MOVES[kind](u), { x: W / 2, y: H * 0.63, T });
-    drawFigure(g, p, T, { shirt: free ? C.night : i % 2 ? C.clay : C.blue, num: free ? '?' : String(i) });
-    const b = ballAt(p, T); drawBall(g, b.x, b.y, T * 0.24, 0);
+    const [g, W, H] = sizeUp(cv), free = cv.dataset.move === 'free', len = SCENE_TIME + 0.4;
+    const kind = free ? KINDS[Math.floor(t * 0.7 / len) % KINDS.length] : cv.dataset.move;
+    g.fillStyle = C.blue; g.fillRect(0, 0, W, H); g.fillStyle = C.clayDeep; g.fillRect(0, H * 0.9, W, H * 0.1);
+    dunkScene(g, kind, calm.matches ? 1.17 : (free ? t * 0.7 : t * 0.7 + i * 0.3) % len, { x: W * 0.24, rimX: W * 0.6, floor: H * 0.94, T: W * 0.12, shirt: free ? C.sun : C.clay, num: free ? '?' : String(i) });
   });
 }
 (function menuLoop(ms) {

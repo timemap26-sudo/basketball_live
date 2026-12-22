@@ -38,6 +38,7 @@ export class DunkDetector {
     while (this.hist[0].t < t - 3) this.hist.shift();
 
     const ground = median(this.hist.map((h) => h.hipY));
+    this.ground = ground;
     const rise = (ground - b.hip.y) / T;
     const topY = Math.min(p[J.wrL].y, p[J.wrR].y);
     const handsDown = topY > p[J.nose].y + 0.35 * T;
@@ -58,7 +59,7 @@ export class DunkDetector {
     }
     if (this.state === 'air') {
       this.track(p, t, rise);
-      const slam = this.slamming(p, t, T);
+      const slam = this.windUp(p, t, T, this.slamming(p, t, T));
       if (slam) {
         this.state = 'slam';
         this.air.slam = { t, facing: facing(p, T), ...slam };
@@ -101,7 +102,29 @@ export class DunkDetector {
 
   frames() { return this.hist.filter((h) => h.t >= this.air.t - 0.75); }
 
-  /** Part-way round a windmill, so the first downswing is not the slam yet. */
+  /**
+   * The first downswing of a windmill is still the wind-up: hold the slam until the arm comes over
+   * the top again. If it stops instead, that downswing was the slam after all.
+   */
+  windUp(p, t, T, slam) {
+    const { air } = this;
+    if (!air.lap) {
+      if (!slam || air.again || !this.circling(T)) return slam;
+      air.lap = { t, slam, low: false };
+      return null;
+    }
+    const a = ARM[air.lap.slam.hand], y = p[a.wr].y, old = this.hist.find((h) => h.t >= t - 0.1) ?? this.hist[0];
+    const speed = dist(p[a.wr], old.p[a.wr]) / Math.max(t - old.t, 0.016) / T;
+    if (y > p[a.sh].y + 0.3 * T) air.lap.low = true;
+    if (air.lap.low && y < p[J.nose].y) {
+      air.lap = null; air.again = true; air.peakL = air.peakR = Infinity;
+      this.track(p, t, 0);
+      return null;
+    }
+    return t - air.lap.t > 0.5 || (speed < 1.2 && t - air.lap.t > 0.1) ? air.lap.slam : null;
+  }
+
+  /** Part-way round a windmill. */
   circling(T) {
     const a = Math.max(...['L', 'R'].map((k) => Math.abs(turned(this.frames(), k, T))));
     return a > 170 && a < 290;
