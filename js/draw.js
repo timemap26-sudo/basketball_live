@@ -101,7 +101,7 @@ export function drawHoop(g, x, y, w, layer, { sway = 0, dip = 0, flash = 0 } = {
 }
 
 /** A jersey-wearing puppet, for lessons and for the demo without a camera. */
-export function drawFigure(g, p, T, { shirt = C.blue, skin = '#d99a6c', num = '7' } = {}) {
+export function drawFigure(g, p, T, { shirt = C.blue, skin = '#d99a6c', num = '7', ink = C.line, band = C.sun } = {}) {
   const line = (w, col, ...ids) => {
     g.strokeStyle = col; g.lineWidth = w * T; g.beginPath();
     ids.forEach((i, n) => (n ? g.lineTo(p[i].x, p[i].y) : g.moveTo(p[i].x, p[i].y)));
@@ -131,7 +131,7 @@ export function drawFigure(g, p, T, { shirt = C.blue, skin = '#d99a6c', num = '7
   g.closePath(); g.fill(); g.stroke();
   const wide = Math.abs(p[J.shR].x - p[J.shL].x) / T;
   if (wide > 0.35) {
-    g.fillStyle = C.line; g.font = `900 ${T * 0.6}px ${NUM}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = ink; g.font = `900 ${T * 0.6}px ${NUM}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(num, (p[J.shL].x + p[J.shR].x) / 2, (p[J.shL].y + p[J.hipL].y) / 2 + T * 0.05);
   }
   const n = p[J.nose], sx = (p[J.shL].x + p[J.shR].x) / 2, sy = p[J.shL].y;
@@ -140,7 +140,7 @@ export function drawFigure(g, p, T, { shirt = C.blue, skin = '#d99a6c', num = '7
   g.fillStyle = '#2a1712'; g.beginPath();
   if (away) g.arc(sx, n.y - 0.05 * T, T * 0.28, 0, 7); else g.arc(sx, n.y - 0.05 * T, T * 0.285, Math.PI * 1.02, Math.PI * 1.98);
   g.fill();
-  g.fillStyle = C.sun; g.fillRect(sx - 0.28 * T, n.y - 0.17 * T, 0.56 * T, 0.09 * T);
+  g.fillStyle = band; g.fillRect(sx - 0.28 * T, n.y - 0.17 * T, 0.56 * T, 0.09 * T);
   if (!away) arms();
   g.restore();
 }
@@ -170,7 +170,7 @@ export function plate(g, x, y, w, h, fill, r = 10) {
 }
 
 /** Night arena for dunks: stands, crowd, floor. Painted once per size. */
-export function paintArena(W, H) {
+export function paintArena(W, H, lane = true) {
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d'), fy = H * 0.74;
   const sky = g.createLinearGradient(0, 0, 0, fy);
@@ -202,6 +202,7 @@ export function paintArena(W, H) {
   }
   g.fillStyle = C.night; g.fillRect(0, fy - H * 0.05, W, H * 0.05);
   g.fillStyle = C.clay; g.fillRect(0, fy, W, H - fy);
+  if (!lane) return cv;
   g.fillStyle = C.blue; g.beginPath(); g.moveTo(W * 0.42, H * 0.82); g.lineTo(W * 0.9, H * 0.82); g.lineTo(W * 0.98, H); g.lineTo(W * 0.34, H); g.closePath(); g.fill();
   g.strokeStyle = C.line; g.lineWidth = Math.max(3, W / 260); g.stroke();
   g.beginPath(); g.moveTo(0, fy); g.lineTo(W, fy); g.stroke();

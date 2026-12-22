@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { ShotDetector, calibrate, resolveShot, formScore } from '../js/logic/shot.js';
 import { DunkDetector, judge, DUNKS, SLAM_DROP } from '../js/logic/dunk.js';
 import { HoopTracker, GRID, SPAN } from '../js/logic/hoop.js';
-import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove } from '../js/logic/moves.js';
+import { Handler, Bounce } from '../js/logic/handle.js';
+import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove, dribblePose, CALL, HANDS_UP } from '../js/logic/moves.js';
 
 const place = { x: 500, y: 500, T: 150 };
 let seed = 7;
@@ -150,4 +151,49 @@ test('real hoop: wide, and off the rim, are misses', () => {
 });
 test('real hoop: dribbling under the basket is ignored', () => {
   assert.deepEqual(run((t) => ({ u: 0.3, v: 1.4 + Math.abs(Math.sin(t * 6)) })), []);
+});
+
+// --- dribbling and calling for the ball
+for (const fps of [15, 24, 30, 60]) for (const hand of ['R', 'L']) {
+  test(`every ${hand} dribble is counted once at ${fps} fps`, () => {
+    const h = new Handler(), got = [];
+    for (let t = 0; t < 6; t += 1 / fps) { const e = h.update(jitter(pose(dribblePose(t, hand), place), 3), t); if (e) got.push(e); }
+    assert.ok(got.length >= 9 && got.length <= 11, `${got.length}`); // 6 s at 1.7 a second
+    assert.ok(got.every((e) => e.hand === hand && !e.cross));
+  });
+}
+test('changing hands is a crossover, once per change', () => {
+  const h = new Handler(), got = [];
+  for (let t = 0; t < 7; t += 1 / 30) { const e = h.update(jitter(pose(dribblePose(t, t % 4 < 2 ? 'R' : 'L'), place), 2), t); if (e) got.push(e); }
+  assert.equal(got.filter((e) => e.cross).length, 3);
+});
+test('two hands up calls for the ball; standing and dribbling do not', () => {
+  const calls = (q, sec = 1.5) => { const h = new Handler(); let n = 0; for (let t = 0; t < sec; t += 1 / 30) { h.update(jitter(pose(q(t), place), 3), t); n += h.calling; } return n; };
+  assert.ok(calls(() => CALL) > 30);
+  assert.ok(calls(() => HANDS_UP) > 30);
+  for (const q of [() => ({}), (t) => dribblePose(t), (t) => dribblePose(t, 'L')]) assert.equal(calls(q), 0);
+});
+test('standing still is not a dribble', () => {
+  const h = new Handler();
+  for (let t = 0; t < 5; t += 1 / 30) assert.equal(h.update(jitter(pose({}, place), 4), t), null);
+});
+test('a bounce goes hand, floor, hand', () => {
+  const b = new Bounce(), hand = () => ({ x: 10, y: 100 });
+  let floors = 0, low = 0;
+  b.push('R', 0);
+  for (let t = 0; t < 0.38; t += 0.01) low = Math.max(low, b.at(t, hand, 200, () => floors++).y);
+  assert.equal(floors, 1);
+  assert.ok(low > 195 && low <= 200);
+  assert.deepEqual(b.at(0.5, hand, 200), { x: 10, y: 100 });
+  assert.equal(b.at(2, hand, 200), null);
+});
+test('lowering the hands after a catch is not a crossover, the next hand change is', () => {
+  for (const lag of [0, 0.1, 0.25, 0.4]) {
+    const h = new Handler(), got = [];
+    const y = (t) => -0.12 + 0.8 * Math.max(0, Math.min(1, t / 0.3));
+    for (let t = 0; t < 2; t += 1 / 30) { const e = h.update(jitter(pose({ R: [0.15, y(t - 0.5)], L: [-0.15, y(t - 0.5 - lag)] }, place), 2), t); if (e) got.push(e); }
+    assert.ok(got.every((e) => !e.cross), `lag ${lag}`);
+    for (let t = 2; t < 5; t += 1 / 30) { const e = h.update(jitter(pose(dribblePose(t, t < 3.5 ? 'R' : 'L'), place), 2), t); if (e) got.push(e); }
+    assert.equal(got.filter((e) => e.cross).length, 1, `lag ${lag}`);
+  }
 });
