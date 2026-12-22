@@ -102,10 +102,12 @@ export function shotMove(t, power = 1, lean = 0) {
 /** Dribbling with one hand, about 1.7 bounces a second. */
 export const dribblePose = (t, hand = 'R', rate = 1.7) => {
   const y = 0.72 - 0.2 * Math.cos(t * rate * Math.PI * 2);
-  return hand === 'R' ? { crouch: 0.2, R: [0.22, y], L: [-0.32, 0.5] } : { crouch: 0.2, L: [-0.22, y], R: [0.32, 0.5] };
+  return hand === 'R' ? { crouch: 0.2, R: [0.22, y], L: [-0.32, 0.5], eR: -1, eL: 1 } : { crouch: 0.2, L: [-0.22, y], R: [0.32, 0.5], eR: -1, eL: 1 };
 };
 /** Both hands up in front: give me the ball. */
 export const CALL = { crouch: 0.15, R: [0.12, -0.12], L: [-0.12, -0.12], eR: 1, eL: -1 };
 /** Defending: low, arms wide. */
 export const GUARD = { crouch: 0.3, R: [0.62, 0.05], L: [-0.62, 0.05] };
 export const HANDS_UP = { R: [0.12, -1.08], L: [-0.12, -1.08] };
+/** A quick grab at the ball in front, starting from a guarding stance. */
+export const reachPose = (u) => { const f = smooth(u / 0.13) * (1 - smooth((u - 0.25) / 0.25)); return { crouch: 0.3, R: [lerp(0.62, 0.2, f), lerp(0.05, 0.62, f)], L: [-0.62, 0.05] }; };

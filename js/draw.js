@@ -7,11 +7,11 @@ export const C = {
 export const NUM = '"Big Shoulders Display", "PingFang TC", "Noto Sans TC", sans-serif';
 export const TXT = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif';
 
-export function drawBall(g, x, y, r, rot = 0) {
+export function drawBall(g, x, y, r, rot = 0, gold = false) {
   g.save();
   g.translate(x, y); g.rotate(rot);
   const f = g.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r * 1.05);
-  f.addColorStop(0, '#ffa35c'); f.addColorStop(0.55, C.ball); f.addColorStop(1, '#a8431a');
+  if (gold) { f.addColorStop(0, '#fff3b0'); f.addColorStop(0.55, C.sun); f.addColorStop(1, '#c98a08'); } else { f.addColorStop(0, '#ffa35c'); f.addColorStop(0.55, C.ball); f.addColorStop(1, '#a8431a'); }
   g.fillStyle = f;
   g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
   g.strokeStyle = C.ballDark; g.lineWidth = Math.max(1, r * 0.075);

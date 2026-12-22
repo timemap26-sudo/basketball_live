@@ -1,4 +1,4 @@
-import { J } from './logic/geometry.js';
+import { J, clamp } from './logic/geometry.js';
 import { pose, shotMove, MOVES, MOVE_TIME, SHOT_TIME } from './logic/moves.js';
 import { drawFigure, paintCourt, C } from './draw.js';
 
@@ -39,6 +39,26 @@ export function loadPose(progress) {
   return loading;
 }
 
+/** Average colour of the middle of the face. */
+function skinAt(cv, x, y, T) {
+  const n = Math.max(4, Math.round(T * 0.08)), d = cv.getContext('2d').getImageData(Math.round(x - n / 2), Math.round(y - n / 2), n, n).data, sum = [0, 0, 0];
+  let k = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { k++; for (let j = 0; j < 3; j++) sum[j] += d[i + j]; }
+  return k > d.length / 8 ? `rgb(${sum.map((v) => Math.round(v / k))})` : null;
+}
+
+/** How much of the head the mask has, 0 to 1. Anything outside the picture is missing. */
+export function headSeen(mask, nose, T, cw, ch) {
+  let hit = 0, n = 0;
+  for (let i = -2; i <= 2; i++) for (let j = -3; j <= 2; j++) {
+    const u = i / 2.4, v = j / 3.4;
+    if (u * u + v * v > 1) continue;
+    n++;
+    hit += clamp((mask((nose.x + u * 0.16 * T) / cw, (nose.y - 0.05 * T + v * 0.27 * T) / ch) - 0.3) * 2.5, 0, 1);
+  }
+  return hit / n;
+}
+
 const PAIRS = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]];
 
 export class CameraSource {
@@ -49,6 +69,7 @@ export class CameraSource {
     this.cost = 0;
     this.live = true;
     this.lastTime = -1;
+    this.arms = [];
     this.stamp = 0;
   }
 
@@ -137,7 +158,7 @@ export class CameraSource {
       if (!this.mirror) for (const [a, b] of PAIRS) [p[a], p[b]] = [p[b], p[a]];
       return p;
     });
-    if (this.wantCut) this.cut(res.segmentationMasks?.[0]);
+    if (this.wantCut) this.cut(res.segmentationMasks?.[0], res.landmarks[0]);
     res.close?.();
     this.cost += (performance.now() - t0 - this.cost) * 0.1;
     return true;
@@ -154,7 +175,7 @@ export class CameraSource {
     this.pose = pose;
   }
 
-  cut(mask) {
+  cut(mask, lm) {
     if (!mask) { this.cutout = null; return; }
     const { width: w, height: h } = mask, a = mask.getAsFloat32Array(), m = this.maskCv, c = this.cutCv, cw = this.snap.width, ch = this.snap.height;
     if (m.width !== w || m.height !== h) { m.width = w; m.height = h; this.img = new ImageData(w, h); }
@@ -173,6 +194,42 @@ export class CameraSource {
       g.globalCompositeOperation = 'destination-out'; g.fillStyle = f; g.fillRect(0, ch * 0.88, cw, ch * 0.12);
     }
     this.cutout = c;
+    this.keepHead(lm, (x, y) => (x < 0 || y < 0 || x >= 1 || y >= 1 ? 0 : a[((y * h) | 0) * w + ((x * w) | 0)]), cw, ch);
+  }
+
+  /**
+   * A jump can take the head out of the top of the picture, and a fast one can blur it out of the mask.
+   * Keep the last good picture of it, from the front and from behind, and put it back when it goes.
+   */
+  keepHead(lm, mask, cw, ch) {
+    this.head = null; this.arms = [];
+    if (!lm) return;
+    const at = (i) => ({ x: lm[i].x * cw, y: lm[i].y * ch }), ears = [at(7), at(8)], l = at(11), r = at(12), hl = at(23), hr = at(24);
+    const sh = { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 }, wide = Math.abs(l.x - r.x);
+    // The middle of the head, whichever way it is turned: a nose alone sits on the edge of a profile.
+    const nose = { x: (at(0).x + ears[0].x + ears[1].x) / 3, y: (at(0).y + ears[0].y + ears[1].y) / 3 };
+    const T = Math.max(Math.hypot(sh.x - (hl.x + hr.x) / 2, sh.y - (hl.y + hr.y) / 2), wide * 1.1, 1);
+    const side = l.x >= r.x ? 'front' : 'back', heads = this.heads ??= {}, now = this.stamp;
+    const seen = headSeen(mask, nose, T, cw, ch), clear = [15, 16].every((i) => Math.hypot(at(i).x - nose.x, at(i).y - nose.y) > 0.62 * T);
+    if (seen > 0.93 && clear && nose.y > 0.6 * T && wide > 0.35 * T && sh.y - nose.y > 0.25 * T && now - (heads[side]?.stamp ?? -1e9) > 250) {
+      const cv = heads[side]?.cv ?? document.createElement('canvas'), w = Math.round(0.9 * T), h = Math.round(0.98 * T);
+      cv.width = w; cv.height = h;
+      const g = cv.getContext('2d');
+      g.drawImage(this.cutCv, nose.x - w / 2, nose.y - 0.6 * T, w, h, 0, 0, w, h);
+      const f = g.createLinearGradient(0, h * 0.84, 0, h);
+      f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(1, '#000');
+      g.globalCompositeOperation = 'destination-out'; g.fillStyle = f; g.fillRect(0, h * 0.84, w, h * 0.16);
+      heads[side] = { cv, stamp: now, T, dx: (nose.x - sh.x) / T, dy: (nose.y - sh.y) / T };
+      this.skin = skinAt(this.cutCv, at(0).x, at(0).y, T) ?? this.skin;
+    }
+    // Arms that reach out of the top of the picture are drawn on, in the player's own skin colour.
+    if (this.skin && this.heads[side]) for (const ids of [[11, 13, 15], [12, 14, 16]]) if (at(ids[2]).y < 0.02 * ch) this.arms.push({ pts: ids.map((i) => ({ x: at(i).x / cw, y: at(i).y / ch })), w: T / cw });
+    const own = heads[side] ?? heads.front ?? heads.back;
+    if (!own || seen > 0.86) return;
+    // Out of the picture the nose is a guess; the shoulders are still a measurement.
+    const sure = nose.y > 0.1 * T && (lm[0].visibility ?? 1) > 0.6, k = T / own.T;
+    const c = sure ? nose : { x: sh.x + own.dx * T, y: sh.y + own.dy * T };
+    this.head = { cv: own.cv, x: (c.x - 0.45 * T) / cw, y: (c.y - 0.6 * T) / ch, w: own.cv.width * k / cw, h: own.cv.height * k / ch };
   }
 
   paint(g, img) {
@@ -183,7 +240,24 @@ export class CameraSource {
     g.restore();
   }
   drawScene(g) { this.paint(g, this.video); }
-  drawPlayer(g) { if (this.cutout) this.paint(g, this.cutout); }
+  drawPlayer(g) {
+    if (!this.cutout) return;
+    const f = this.fit, q = this.head;
+    if (q || this.arms.length) { // behind the cut-out, so it only fills in what is missing
+      const x0 = this.mirror ? this.W - f.x - f.w : f.x;
+      g.save();
+      if (this.mirror) { g.translate(this.W, 0); g.scale(-1, 1); }
+      if (q) g.drawImage(q.cv, x0 + q.x * f.w, f.y + q.y * f.h, q.w * f.w, q.h * f.h);
+      g.lineCap = g.lineJoin = 'round'; g.strokeStyle = g.fillStyle = this.skin;
+      for (const { pts, w } of this.arms) {
+        const T = w * f.w, [a, b, c] = pts.map((p) => ({ x: x0 + p.x * f.w, y: f.y + p.y * f.h }));
+        g.lineWidth = T * 0.17; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.stroke();
+        g.beginPath(); g.arc(c.x, c.y, T * 0.12, 0, 7); g.fill();
+      }
+      g.restore();
+    }
+    this.paint(g, this.cutout);
+  }
   get canCut() { return !!this.cutout; }
 
   close() {

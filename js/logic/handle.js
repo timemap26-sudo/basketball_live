@@ -63,6 +63,31 @@ export class Handler {
   }
 }
 
+/** A quick reach at someone else's ball: a hand thrown out or down below the chin. */
+export class Swipe {
+  constructor() { this.hist = []; this.at = -9; }
+  update(p, t) {
+    const b = body(p), rel = (i) => ({ x: (p[i].x - b.sh.x) / b.T, y: (p[i].y - b.sh.y) / b.T });
+    if (this.hist.length && t - this.hist[this.hist.length - 1].t > 0.4) this.hist = [];
+    this.hist.push({ t, L: rel(J.wrL), R: rel(J.wrR) });
+    while (this.hist[0].t < t - 0.25) this.hist.shift();
+    if (t - this.at < 0.45) return null;
+    const n = this.hist.length;
+    let i = n - 2;
+    if (i < 0) return null;
+    while (i > 0 && t - this.hist[i - 1].t <= 0.075) i--;
+    for (const k of ['R', 'L']) {
+      const a = this.hist[i][k], c = this.hist[n - 1][k], dt = Math.max(t - this.hist[i].t, 0.016);
+      const vx = (c.x - a.x) / dt, vy = (c.y - a.y) / dt;
+      if (Math.hypot(vx, vy) < 3 || Math.hypot(c.x - a.x, c.y - a.y) < 0.16) continue;
+      if (c.y < -0.1 || vy < -0.6 * Math.abs(vx) - 0.2) continue;   // up is a block, not a steal
+      this.at = t;
+      return { hand: k };
+    }
+    return null;
+  }
+}
+
 /** The ball between hand and floor. Positions are whatever space hand() and floor are given in. */
 const DOWN = 0.17, UP = 0.21;
 export class Bounce {
