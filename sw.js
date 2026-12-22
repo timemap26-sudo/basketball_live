@@ -4,7 +4,7 @@ const BIG = 'basketball-big-v1', APP = 'basketball-app-v1';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-192.png', 'vendor/fonts/big-shoulders-display-latin-900-normal.woff2',
   'js/main.js', 'js/source.js', 'js/session.js', 'js/draw.js', 'js/dunkscene.js', 'js/audio.js', 'js/recorder.js', 'js/store.js',
   'js/modes/arshoot.js', 'js/modes/dunk.js', 'js/modes/three.js', 'js/modes/firstperson.js', 'js/modes/one.js', 'js/modes/racks.js', 'js/modes/realhoop.js',
-  'js/logic/geometry.js', 'js/logic/shot.js', 'js/logic/steady.js', 'js/logic/dunk.js', 'js/logic/hoop.js', 'js/logic/handle.js', 'js/logic/moves.js'];
+  'js/logic/geometry.js', 'js/logic/shot.js', 'js/logic/steady.js', 'js/logic/raise.js', 'js/logic/dunk.js', 'js/logic/hoop.js', 'js/logic/handle.js', 'js/logic/moves.js'];
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(APP).then((c) => c.addAll(SHELL))); });
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
