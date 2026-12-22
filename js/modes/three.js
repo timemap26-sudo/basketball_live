@@ -27,7 +27,6 @@ export class ThreeMode extends DunkMode {
   }
 
   // ---- what DunkMode's flight needs to know about this court ----
-  get cut() { return true; }                           // always on the arena; a slow iPad draws a puppet instead
   get T() { return Math.min(this.H * 0.1, this.W * 0.1); }
   floorAt(z) { return this.H * lerp(0.795, 0.955, z); }
   get floor() { return this.floorAt(ME); }
@@ -80,10 +79,8 @@ export class ThreeMode extends DunkMode {
 
   // ---- every frame ----
   update(t, dt, people, fresh, live) {
-    const src = this.session.source;
     this.now = t;
     if (!this.placed && this.W) { this.placed = true; this.possession(0, t, true); }
-    if (fresh && src.live && !this.plain && this.live && src.cost > 95) this.plain = true;
     if (fresh && people[0]) {
       this.p = people[0]; this.seen = t;
       const dunk = this.det.update(this.p, t), shot = this.shot.update(this.p, t), push = this.handler.update(this.p, t), swipe = this.swipe.update(this.p, t);
@@ -340,12 +337,11 @@ export class ThreeMode extends DunkMode {
   shadow(g, x, y, T) { g.fillStyle = 'rgba(8,18,46,.4)'; g.beginPath(); g.ellipse(x, y, T * 0.85, T * 0.11, 0, 0, 7); g.fill(); }
 
   drawMe(g, t) {
-    const { T } = this, src = this.session.source;
+    const { T } = this;
     this.shadow(g, this.px, this.floor, T * (1 - clamp(this.fly / (5 * T), 0, 0.5)));
     for (const d of this.dust) { g.fillStyle = `rgba(255,246,230,${d.a * 0.6})`; g.beginPath(); g.arc(d.x, d.y, d.r * (1.6 - d.a), 0, 7); g.fill(); }
     if (!this.p) return;
-    const v = this.view({ x: 0, y: 0 });
-    if (src.canCut && !this.plain) { g.save(); g.translate(v.x, v.y); g.scale(this.k, this.k); src.drawPlayer(g); g.restore(); } else drawFigure(g, this.p.map((q) => this.view(q)), T, { shirt: C.clay, num: '你', band: C.line });
+    this.person(g);
     const head = this.view(this.p[J.nose]);
     g.fillStyle = C.line; g.beginPath(); g.moveTo(head.x, head.y - 0.62 * T); g.lineTo(head.x - 0.17 * T, head.y - 0.9 * T); g.lineTo(head.x + 0.17 * T, head.y - 0.9 * T); g.fill();
     if (this.mine) { const b = this.held(t); drawBall(g, b.x, b.y, 0.25 * T, t * 4); }

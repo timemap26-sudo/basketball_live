@@ -29,6 +29,7 @@ function hiss(freq, q, len, vol, { at = 0, rise = 0.01, type = 'bandpass' } = {}
 const FX = {
   swish: () => { hiss(3800, 0.8, 0.32, 0.5, { rise: 0.05 }); hiss(6500, 1, 0.22, 0.25, { at: 0.05 }); },
   rim: () => { tone(410, 380, 0.4, 0.35, 'triangle'); tone(1130, 1080, 0.22, 0.14); },
+  step: () => tone(95, 55, 0.07, 0.35),
   bounce: () => tone(150, 60, 0.16, 0.6),
   throw: () => hiss(900, 0.7, 0.18, 0.16),
   beep: () => tone(660, 655, 0.14, 0.3, 'square'),

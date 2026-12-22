@@ -18,6 +18,7 @@ export const DUNKS = {
  */
 const GRACE = 0.26;
 const LEAD = 0.045;
+const UP_FOR = 0.03;
 const SMASH = 2.4;             // torso lengths a second, about 1.2 m/s: slower than this is not a dunk yet
 export const SLAM_DROP = 0.42; // torso lengths below the top of the reach: where the rim is drawn
 export class DunkDetector {
@@ -29,9 +30,11 @@ export class DunkDetector {
     this.T = 0;
     this.hand = 'R';
     this.air = null;
+    this.upSince = null;
   }
 
   update(p, t) {
+    if (p.cut) this.reset();
     const b = body(p);
     this.T = this.T ? this.T + (b.T - this.T) * 0.08 : b.T;
     const T = this.T;
@@ -51,8 +54,13 @@ export class DunkDetector {
       return null;
     }
     if (this.state === 'ready') {
-      const up = topY < p[J.nose].y - 0.1 * T;
-      if (rise > 0.17 || up) {
+      // A hand over the head has to stay there for a moment; one odd frame of tracking is not a dunk.
+      this.upSince = topY < p[J.nose].y - 0.1 * T ? this.upSince ?? t : null;
+      const up = this.upSince !== null && t - this.upSince >= UP_FOR;
+      // Jumping is quick, and the hands come up with it. Walking away from the camera only looks like rising.
+      const ago = this.hist.find((h) => h.t >= t - 0.13), quick = (ago.hipY - b.hip.y) / Math.max(t - ago.t, 0.03) / T > 1;
+      if ((rise > 0.17 && quick && topY < b.sh.y + 0.3 * T) || up) {
+        this.upSince = null;
         this.state = 'air';
         this.air = { t, rise, peakL: Infinity, peakR: Infinity };
         this.track(p, t, rise);

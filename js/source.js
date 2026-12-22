@@ -39,6 +39,13 @@ export function loadPose(progress) {
   return loading;
 }
 
+/** Torso length in pixels, and the middle of the head whichever way it is turned (a nose alone sits on the edge of a profile). */
+function scaleOf(lm, w, h) {
+  const m = (i, j) => [(lm[i].x + lm[j].x) / 2 * w, (lm[i].y + lm[j].y) / 2 * h], a = m(11, 12), b = m(23, 24);
+  return Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), Math.abs(lm[11].x - lm[12].x) * w * 1.1, 1);
+}
+const headOf = (lm, w, h) => ({ x: (lm[0].x + lm[7].x + lm[8].x) / 3 * w, y: (lm[0].y + lm[7].y + lm[8].y) / 3 * h });
+
 /** Average colour of the middle of the face. */
 function skinAt(cv, x, y, T) {
   const n = Math.max(4, Math.round(T * 0.08)), d = cv.getContext('2d').getImageData(Math.round(x - n / 2), Math.round(y - n / 2), n, n).data, sum = [0, 0, 0];
@@ -59,6 +66,16 @@ export function headSeen(mask, nose, T, cw, ch) {
   return hit / n;
 }
 
+/** How much of an arm shows beside a shoulder, from hanging down to raised, leaving out the very top of the picture. */
+export function armSeen(mask, s, out, T, cw, ch) {
+  let hit = 0;
+  for (const r of [0.42, 0.55]) for (let d = -55; d <= 72; d += 9) {
+    const a = d * Math.PI / 180, x = s.x + out * Math.cos(a) * r * T, y = s.y + Math.sin(a) * r * T;
+    if ((y > 0.05 * ch || Math.abs(d) < 35) && mask(x / cw, Math.max(y / ch, 0.01)) > 0.3) hit++;
+  }
+  return hit;
+}
+
 const PAIRS = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]];
 
 export class CameraSource {
@@ -66,7 +83,6 @@ export class CameraSource {
     this.video = Object.assign(document.createElement('video'), { playsInline: true, muted: true, autoplay: true });
     this.video.setAttribute('playsinline', '');
     this.poses = [];
-    this.cost = 0;
     this.live = true;
     this.lastTime = -1;
     this.arms = [];
@@ -160,7 +176,6 @@ export class CameraSource {
     });
     if (this.wantCut) this.cut(res.segmentationMasks?.[0], res.landmarks[0]);
     res.close?.();
-    this.cost += (performance.now() - t0 - this.cost) * 0.1;
     return true;
   }
 
@@ -176,11 +191,18 @@ export class CameraSource {
   }
 
   cut(mask, lm) {
-    if (!mask) { this.cutout = null; return; }
+    if (!mask) { if (this.stamp - (this.cutAt ?? -1e9) > 500) this.cutout = null; return; } // a missed frame keeps the last one
+    this.cutAt = this.stamp;
     const { width: w, height: h } = mask, a = mask.getAsFloat32Array(), m = this.maskCv, c = this.cutCv, cw = this.snap.width, ch = this.snap.height;
     if (m.width !== w || m.height !== h) { m.width = w; m.height = h; this.img = new ImageData(w, h); }
     const px = this.img.data;
     for (let i = 0; i < a.length; i++) px[i * 4 + 3] = Math.max(0, Math.min(1, (a[i] - 0.3) * 2.5)) * 255;
+    if (lm) { // hair and a moving head come out faint in the mask, so be generous there
+      const s = scaleOf(lm, w, h), c = headOf(lm, w, h);
+      for (let y = Math.max(0, Math.floor(c.y - 0.75 * s)), y1 = Math.min(h - 1, c.y + 0.25 * s); y <= y1; y++) for (let x = Math.max(0, Math.floor(c.x - 0.5 * s)), x1 = Math.min(w - 1, c.x + 0.5 * s); x <= x1; x++) {
+        const i = y * w + x; px[i * 4 + 3] = Math.max(px[i * 4 + 3], Math.max(0, Math.min(1, (a[i] - 0.12) * 3.5)) * 255);
+      }
+    }
     m.getContext('2d').putImageData(this.img, 0, 0);
     if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
     const g = c.getContext('2d');
@@ -204,32 +226,48 @@ export class CameraSource {
   keepHead(lm, mask, cw, ch) {
     this.head = null; this.arms = [];
     if (!lm) return;
-    const at = (i) => ({ x: lm[i].x * cw, y: lm[i].y * ch }), ears = [at(7), at(8)], l = at(11), r = at(12), hl = at(23), hr = at(24);
-    const sh = { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 }, wide = Math.abs(l.x - r.x);
-    // The middle of the head, whichever way it is turned: a nose alone sits on the edge of a profile.
-    const nose = { x: (at(0).x + ears[0].x + ears[1].x) / 3, y: (at(0).y + ears[0].y + ears[1].y) / 3 };
-    const T = Math.max(Math.hypot(sh.x - (hl.x + hr.x) / 2, sh.y - (hl.y + hr.y) / 2), wide * 1.1, 1);
-    const side = l.x >= r.x ? 'front' : 'back', heads = this.heads ??= {}, now = this.stamp;
-    const seen = headSeen(mask, nose, T, cw, ch), clear = [15, 16].every((i) => Math.hypot(at(i).x - nose.x, at(i).y - nose.y) > 0.62 * T);
-    if (seen > 0.93 && clear && nose.y > 0.6 * T && wide > 0.35 * T && sh.y - nose.y > 0.25 * T && now - (heads[side]?.stamp ?? -1e9) > 250) {
-      const cv = heads[side]?.cv ?? document.createElement('canvas'), w = Math.round(0.9 * T), h = Math.round(0.98 * T);
+    const at = (i) => ({ x: lm[i].x * cw, y: lm[i].y * ch }), l = at(11), r = at(12), sh = { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 };
+    const T = scaleOf(lm, cw, ch), c0 = headOf(lm, cw, ch), wide = Math.abs(l.x - r.x), now = this.stamp;
+    const side = l.x >= r.x ? 'front' : 'back', heads = this.heads ??= {}, old = heads[side];
+    const seen = headSeen(mask, c0, T, cw, ch), whole = c0.y > 0.58 * T;       // is the crown inside the picture?
+    const clear = [15, 16].every((i) => Math.hypot(at(i).x - c0.x, at(i).y - c0.y) > 0.6 * T);
+    // Any head is better than none; after that only a view at least about as complete replaces it.
+    if (whole && clear && seen > 0.7 && wide > 0.35 * T && sh.y - c0.y > 0.25 * T && now - (old?.stamp ?? -1e9) > 250 && seen > (old?.seen ?? 0) - 0.03) {
+      const cv = old?.cv ?? document.createElement('canvas'), w = Math.round(1.0 * T), h = Math.round(1.08 * T);
       cv.width = w; cv.height = h;
       const g = cv.getContext('2d');
-      g.drawImage(this.cutCv, nose.x - w / 2, nose.y - 0.6 * T, w, h, 0, 0, w, h);
+      g.drawImage(this.cutCv, c0.x - w / 2, c0.y - 0.7 * T, w, h, 0, 0, w, h);
       const f = g.createLinearGradient(0, h * 0.84, 0, h);
       f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(1, '#000');
       g.globalCompositeOperation = 'destination-out'; g.fillStyle = f; g.fillRect(0, h * 0.84, w, h * 0.16);
-      heads[side] = { cv, stamp: now, T, dx: (nose.x - sh.x) / T, dy: (nose.y - sh.y) / T };
-      this.skin = skinAt(this.cutCv, at(0).x, at(0).y, T) ?? this.skin;
+      heads[side] = { cv, stamp: now, T, seen, dx: (c0.x - sh.x) / T, dy: (c0.y - sh.y) / T };
     }
+    if (seen > 0.7 && at(0).y > 0) this.skin = skinAt(this.cutCv, at(0).x, at(0).y, T) ?? this.skin;
     // Arms that reach out of the top of the picture are drawn on, in the player's own skin colour.
-    if (this.skin && this.heads[side]) for (const ids of [[11, 13, 15], [12, 14, 16]]) if (at(ids[2]).y < 0.02 * ch) this.arms.push({ pts: ids.map((i) => ({ x: at(i).x / cw, y: at(i).y / ch })), w: T / cw });
+    if (this.skin) for (const ids of [[11, 13, 15], [12, 14, 16]]) {
+      const [s, e, w] = ids.map(at), out = Math.sign(s.x - sh.x) || 1;
+      // The tracker guesses a hand it cannot see to be just inside the picture. If the crown is out and there is
+      // no arm anywhere beside this shoulder, it went out of the top.
+      const gone = !whole && s.y < 0.95 * T && w.x > 0 && w.x < cw && armSeen(mask, s, out, T, cw, ch) < 2;
+      if (w.y >= 0.02 * ch && !gone) continue;
+      if (gone) { w.x = s.x + out * 0.06 * T; w.y = Math.min(w.y, s.y - 0.95 * T); e.y = Math.min(e.y, s.y - 0.45 * T); e.x = s.x + out * 0.18 * T; }
+      this.arms.push({ pts: [s, e, w].map((q) => ({ x: q.x / cw, y: q.y / ch })), w: T / cw, gone });
+      // Say so to the game as well, next to the guess: with the body off the floor that arm counts as raised.
+      if (gone && this.poses[0]) {
+        const k = ids[2] === (this.mirror ? 15 : 16) ? [13, 15, 19] : [14, 16, 20], p = this.poses[0], up = (q) => this.toStage(q.x / cw, q.y / ch);
+        p[k[0]].up = up(e); p[k[1]].up = p[k[2]].up = up(w);
+      }
+    }
+    if (whole && seen > 0.95) return;
     const own = heads[side] ?? heads.front ?? heads.back;
-    if (!own || seen > 0.86) return;
     // Out of the picture the nose is a guess; the shoulders are still a measurement.
-    const sure = nose.y > 0.1 * T && (lm[0].visibility ?? 1) > 0.6, k = T / own.T;
-    const c = sure ? nose : { x: sh.x + own.dx * T, y: sh.y + own.dy * T };
-    this.head = { cv: own.cv, x: (c.x - 0.45 * T) / cw, y: (c.y - 0.6 * T) / ch, w: own.cv.width * k / cw, h: own.cv.height * k / ch };
+    const sure = c0.y > 0.15 * T && (lm[0].visibility ?? 1) > 0.6, c = sure || !own ? c0 : { x: sh.x + own.dx * T, y: sh.y + own.dy * T };
+    if (!own) { // never seen whole: a plain head rather than none
+      if (!whole && this.skin) this.head = { x: c.x / cw, y: Math.min(c.y, sh.y - 0.42 * T) / ch, r: 0.24 * T / cw };
+      return;
+    }
+    const k = T / own.T;
+    this.head = { cv: own.cv, x: (c.x - 0.5 * T) / cw, y: (c.y - 0.7 * T) / ch, w: own.cv.width * k / cw, h: own.cv.height * k / ch };
   }
 
   paint(g, img) {
@@ -247,7 +285,11 @@ export class CameraSource {
       const x0 = this.mirror ? this.W - f.x - f.w : f.x;
       g.save();
       if (this.mirror) { g.translate(this.W, 0); g.scale(-1, 1); }
-      if (q) g.drawImage(q.cv, x0 + q.x * f.w, f.y + q.y * f.h, q.w * f.w, q.h * f.h);
+      if (q && !q.cv) {
+        const x = x0 + q.x * f.w, y = f.y + q.y * f.h, R = q.r * f.w;
+        g.fillStyle = this.skin; g.beginPath(); g.ellipse(x, y, R * 0.86, R * 1.12, 0, 0, 7); g.fill(); g.fillRect(x - R * 0.36, y, R * 0.72, R * 1.9);
+        g.fillStyle = '#241612'; g.beginPath(); g.ellipse(x, y - R * 0.2, R * 0.92, R * 1.02, 0, Math.PI, 0); g.fill();
+      } else if (q) g.drawImage(q.cv, x0 + q.x * f.w, f.y + q.y * f.h, q.w * f.w, q.h * f.h);
       g.lineCap = g.lineJoin = 'round'; g.strokeStyle = g.fillStyle = this.skin;
       for (const { pts, w } of this.arms) {
         const T = w * f.w, [a, b, c] = pts.map((p) => ({ x: x0 + p.x * f.w, y: f.y + p.y * f.h }));
@@ -257,6 +299,11 @@ export class CameraSource {
       g.restore();
     }
     this.paint(g, this.cutout);
+  }
+  /** Where the ball is when the hands have left the picture, or null. */
+  get raised() {
+    const up = this.arms.filter((a) => a.gone).map((a) => this.toStage(a.pts[2].x, a.pts[2].y));
+    return up.length ? { x: up.reduce((s, q) => s + q.x, 0) / up.length, y: up.reduce((s, q) => s + q.y, 0) / up.length } : null;
   }
   get canCut() { return !!this.cutout; }
 
@@ -269,7 +316,7 @@ export class CameraSource {
 
 /** Puppet players in place of a camera: lets anyone see the game before trying it. */
 export class SimSource {
-  constructor() { this.poses = []; this.live = false; this.mirror = true; this.cost = 0; this.last = 0; this.next = null; this.script = null; }
+  constructor() { this.poses = []; this.live = false; this.mirror = true; this.last = 0; this.next = null; this.script = null; }
   async open() {}
   async configure({ players, cutout }) { this.players = players; this.dunk = cutout; this.runs = []; }
   layout(W, H) { this.W = W; this.H = H; this.bg = null; }

@@ -23,6 +23,7 @@ export class ShotDetector {
   get holding() { return this.state === 'ready'; }
 
   update(p, t) {
+    if (p.cut) this.reset();
     const b = body(p);
     this.T = this.T ? this.T + (b.T - this.T) * 0.12 : b.T;
     const T = this.T;

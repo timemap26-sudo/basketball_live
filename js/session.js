@@ -1,4 +1,5 @@
 import { J, body, mid } from './logic/geometry.js';
+import { Steady } from './logic/steady.js';
 import { C, NUM, text, plate } from './draw.js';
 import { play } from './audio.js';
 import { Recorder } from './recorder.js';
@@ -13,6 +14,7 @@ export class Session {
     this.g = canvas.getContext('2d', { alpha: false });
     this.turn = 0;
     this.people = [];
+    this.steady = [new Steady(), new Steady()];
     this.frame = this.frame.bind(this);
     this.resize = this.resize.bind(this);
     mode.session = this;
@@ -59,7 +61,7 @@ export class Session {
     return this.phase === 'play' ? Math.max(0, this.config.seconds - (this.last - this.playStart)) : this.config.seconds;
   }
 
-  assign() {
+  assign(t) {
     const n = this.mode.players, found = this.source.poses, out = Array(n).fill(null);
     if (n === 1) {
       let size = 0;
@@ -70,7 +72,7 @@ export class Session {
       if (s.length >= 2) [out[0], out[1]] = [s[0], s[s.length - 1]];
       else if (s.length) out[cx(s[0]) < this.W / 2 ? 0 : 1] = s[0];
     }
-    this.people = out;
+    this.people = out.map((p, i) => this.steady[i].update(p, t));
   }
 
   inFrame(p) {
@@ -91,7 +93,7 @@ export class Session {
     const t = performance.now() / 1000, dt = Math.min(0.1, t - this.last);
     this.last = t;
     const fresh = this.source.poll(t);
-    if (fresh) this.assign();
+    if (fresh) this.assign(t);
     const g = this.g;
     g.setTransform(this.canvas.width / this.W, 0, 0, this.canvas.height / this.H, 0, 0);
 
@@ -124,6 +126,7 @@ export class Session {
   }
 
   overlay(g, t) {
+    if (!this.source.live && this.source.poses.length) { plate(g, this.W / 2 - 92, this.H - 46, 184, 36, C.night, 8); text(g, '示範，不是你的動作', this.W / 2, this.H - 27, 18); }
     const { W, H } = this, u = Math.min(W, H), veil = () => { g.fillStyle = 'rgba(12,35,80,.55)'; g.fillRect(0, 0, W, H); };
     if (this.phase === 'gate') {
       const two = this.mode.players === 2;

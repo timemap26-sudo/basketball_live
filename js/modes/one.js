@@ -1,28 +1,27 @@
-import { J, body, clamp, lerp, smooth, mid } from '../logic/geometry.js';
+import { J, clamp, lerp, smooth, mid } from '../logic/geometry.js';
 import { ShotDetector, calibrate, resolveShot } from '../logic/shot.js';
 import { DunkDetector, DUNKS } from '../logic/dunk.js';
 import { Handler, Swipe } from '../logic/handle.js';
 import { MOVES, MOVE_TIME, pose, shotMove, dribblePose, reachPose, CALL, GUARD, HANDS_UP } from '../logic/moves.js';
-import { C, NUM, drawBall, drawFigure, drawHoop, paintArena, text, plate } from '../draw.js';
+import { C, NUM, drawBall, drawFigure, drawHoop, text, plate } from '../draw.js';
 import { drawClock } from '../session.js';
 import { play } from '../audio.js';
 import { dribbleHeight } from './three.js';
+import { FirstPerson, arcTo, RIM, ARC, EYE, BALL, G } from './firstperson.js';
 
 // One against one, through your own eyes. Metres: the rim is at x 0, z 0, 3.05 up, and z grows toward half court.
-const RIM = 3.05, ARC = 6.75, WIN = 11, CLOCK = 14, EYE = 1.7, BALL = 0.12, G = 13;
+const WIN = 11, CLOCK = 14;
 const RUN = 2.3, SLIDE = 2.6, GAP = 2.5;
 const DUNK_FROM = 3.3, WINDUP = 0.95, TURN = 0.42;
-const SKIN = '#d99a6c';
 
-export class OneMode {
+export class OneMode extends FirstPerson {
   constructor({ level }) {
+    super();
     this.level = level; this.players = 1; this.needsBody = true; this.needsFeet = true; this.standAt = 0.5;
     this.score = [0, 0];
     this.me = { pts: 0, dunks: 0, made: 0, shots: 0, beat: 0, blocks: 0, boards: 0, steals: 0 };
     this.ref = null;
   }
-  layout(W, H) { this.W = W; this.H = H; this.arena = null; }
-
   begin() {
     this.det = new DunkDetector(); this.shot = new ShotDetector(); this.handler = new Handler(); this.swipe = new Swipe();
     this.p = null; this.neutral = null; this.midX = null; this.live = false; this.upAt = null;
@@ -176,9 +175,7 @@ export class OneMode {
   }
 
   launch(p, made, more, t) {
-    const top = Math.max(p.y, RIM) + 0.95 + p.z * 0.06, up = Math.sqrt(2 * G * (top - p.y)), T = up / G + Math.sqrt(2 * (top - RIM) / G);
-    const miss = made ? 0 : (Math.random() < 0.5 ? -1 : 1) * 0.24, tx = made ? clamp((more.off ?? 0) * 0.05, -0.05, 0.05) : miss;
-    this.ball = { st: 'arc', t, T, ...p, vx: (tx - p.x) / T, vy: up, vz: -p.z / T, made, ...more };
+    this.ball = { ...arcTo(p, made, more.off), t, ...more };
   }
   scored(team, pts, me, t, s) {
     this.score[team] += pts; if (me) this.me.pts += pts;
@@ -228,45 +225,15 @@ export class OneMode {
     }
   }
 
-  // ---- drawing: a small pinhole camera ----
-  get F() { return Math.min(this.H, this.W * 1.1) * 1.04; }
+  // ---- drawing ----
+  get cx() { return this.x; }
+  get cz() { return this.z; }
+  get eye() { return EYE + this.up; }
+  get yaw() { return this.look < 0 ? 0 : Math.PI; }
+  get wall() { return this.look < 0 ? this.z + 4 : 18 - this.z; }
+  get pan() { return this.x * this.look * this.W * 0.02; }
   /** Near the rim you look up at it, so it stays in the picture. */
   get horizon() { return this.H * (this.look < 0 ? lerp(0.63, 0.86, clamp((5 - this.z) / 3, 0, 1) * (1 - clamp(this.up / 1.3, 0, 1))) + 0.04 * clamp(this.up / 1.3, 0, 1) : 0.5); }
-  depth(z) { return this.look < 0 ? this.z - z : z - this.z; }
-  at(x, y, z) {
-    const d = Math.max(0.12, this.depth(z)), k = this.F / d;
-    return { x: this.W / 2 - this.look * (x - this.x) * k, y: this.horizon - (y - EYE - this.up) * k, k };
-  }
-  shape(g, pts, close) {
-    const near = 0.4, out = [];
-    for (let i = 0; i < pts.length - (close ? 0 : 1); i++) {
-      const a = pts[i], b = pts[(i + 1) % pts.length], da = this.depth(a[1]), db = this.depth(b[1]);
-      const cut = () => { const f = (near - da) / (db - da); return [lerp(a[0], b[0], f), lerp(a[1], b[1], f)]; };
-      if (da >= near) out.push(a); else if (!close) out.push(null);
-      if ((da >= near) !== (db >= near)) out.push(cut());
-      if (!close && i === pts.length - 2 && db >= near) out.push(b);
-    }
-    g.beginPath();
-    let pen = false;
-    for (const q of out) { if (!q) { pen = false; continue; } const s = this.at(q[0], 0, q[1]); if (pen) g.lineTo(s.x, s.y); else g.moveTo(s.x, s.y); pen = true; }
-    if (close) g.closePath();
-  }
-
-  room(g) {
-    const { W, H } = this;
-    this.arena ??= paintArena(Math.round(W), Math.round(H), false);
-    const wall = this.look < 0 ? -4 : 18, base = this.at(this.x, 0, wall).y, src = this.arena.height * 0.74, h = Math.max(base + 2, H * 0.56), w = W * Math.max(1.12, h / (H * 0.74));
-    g.fillStyle = '#07142f'; g.fillRect(0, 0, W, H);
-    g.drawImage(this.arena, 0, 0, this.arena.width, src, (W - w) / 2 + clamp(this.x * this.look * 0.02, -0.05, 0.05) * W, base - h, w, h);
-    g.fillStyle = C.clay; g.fillRect(0, base, W, H - base);
-    g.strokeStyle = C.line;
-    const line = (pts, close) => { this.shape(g, pts, close); g.lineWidth = Math.max(3, W / 240); g.stroke(); };
-    const round = (cx, cz, r, a0, a1) => Array.from({ length: 41 }, (_, i) => { const a = lerp(a0, a1, i / 40); return [cx + Math.cos(a) * r, cz + Math.sin(a) * r]; });
-    this.shape(g, [[-2.45, -1.2], [2.45, -1.2], [2.45, 4.6], [-2.45, 4.6]], true); g.fillStyle = C.blue; g.fill(); line([[-2.45, -1.2], [2.45, -1.2], [2.45, 4.6], [-2.45, 4.6]], true);
-    line(round(0, 4.6, 1.8, 0, Math.PI)); line([[ARC, -1.2], ...round(0, 0, ARC, 0, Math.PI), [-ARC, -1.2]]);
-    line([[-7.5, -1.2], [7.5, -1.2], [7.5, 12.8], [-7.5, 12.8]], true); line(round(0, 12.8, 1.8, 0, Math.PI * 2));
-  }
-
   hoop(g, layer, t) {
     if (this.look > 0) return;
     const q = this.at(0, RIM, 0), since = t - this.slamAt, swing = t - this.netAt, w = 0.45 * q.k;
@@ -289,7 +256,7 @@ export class OneMode {
     return { p: pose(q, at), T, foot };
   }
   drawRival(g, t) {
-    if (this.depth(this.opp.z) < 0.7) return;
+    if (this.depth(this.opp.x, this.opp.z) < 0.7) return;
     const { p, T, foot } = this.rivalPose(t);
     g.fillStyle = 'rgba(8,18,46,.4)'; g.beginPath(); g.ellipse(foot.x, foot.y, T * 0.85, T * 0.16, 0, 0, 7); g.fill();
     drawFigure(g, p, T, { shirt: C.sun, ink: C.ink, band: C.night, num: '1', skin: '#b97a50' });
@@ -298,19 +265,6 @@ export class OneMode {
     if (this.opp.shoot) drawBall(g, w.x, w.y - r * 0.8, r); else drawBall(g, w.x + 0.05 * T, lerp(foot.y - r, w.y + r * 0.8, dribbleHeight(t)), r, t * 5);
   }
 
-  /** Where your hand shows on the screen. */
-  wrist(k) {
-    const { W, H } = this, u = Math.min(W, H);
-    if (!this.p) return { x: W / 2 + (k === 'R' ? 0.24 : -0.24) * u, y: H * 0.98 };
-    const b = body(this.p), T = this.det.T || b.T, q = this.p[k === 'R' ? J.wrR : J.wrL];
-    return { x: W / 2 + (q.x - b.sh.x) / T * u * 0.36, y: H * 0.56 + (q.y - b.sh.y) / T * H * 0.37 };
-  }
-  hand() {
-    const l = this.wrist('L'), r = this.wrist('R'), u = Math.min(this.W, this.H);
-    if (Math.hypot(l.x - r.x, l.y - r.y) < u * 0.3) return { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 - u * 0.03 };
-    const q = l.y < r.y - u * 0.17 ? l : r;
-    return { x: q.x, y: q.y - u * 0.07 };
-  }
   held(t) {
     const b = this.bounce, floor = this.H * 1.04;
     if (!b) return this.hand();
@@ -324,47 +278,25 @@ export class OneMode {
     const { W, H } = this, u = Math.min(W, H), r = u * 0.075;
     const ball = this.mine ? this.held(t) : this.ball.st === 'slam' ? this.slamBall(t) : null;
     if (ball) drawBall(g, ball.x, ball.y, r, this.bounce ? t * 5 : 0);
-    if (!this.p) return;
-    g.save(); g.lineCap = 'round';
-    for (const k of ['L', 'R']) {
-      const s = k === 'R' ? 1 : -1, w = this.wrist(k), foot = { x: W / 2 + s * u * 0.34 + (w.x - W / 2) * 0.25, y: H * 1.16 };
-      const a = Math.atan2(w.y - foot.y, w.x - foot.x), c = { x: w.x - Math.cos(a) * u * 0.075, y: w.y - Math.sin(a) * u * 0.075 };
-      g.strokeStyle = SKIN; g.lineWidth = u * 0.085; g.beginPath(); g.moveTo(foot.x, foot.y); g.lineTo(w.x, w.y); g.stroke();
-      g.strokeStyle = C.sun; g.lineWidth = u * 0.092; g.lineCap = 'butt'; g.beginPath(); g.moveTo(c.x - Math.cos(a) * u * 0.03, c.y - Math.sin(a) * u * 0.03); g.lineTo(c.x, c.y); g.stroke(); g.lineCap = 'round';
-      g.fillStyle = SKIN; g.beginPath(); g.arc(w.x, w.y, u * 0.05, 0, 7); g.fill();
-      g.strokeStyle = SKIN; g.lineWidth = u * 0.023;
-      for (let i = -1.5; i <= 1.5; i++) { const f = a + i * 0.32; g.beginPath(); g.moveTo(w.x + Math.cos(f) * u * 0.03, w.y + Math.sin(f) * u * 0.03); g.lineTo(w.x + Math.cos(f) * u * 0.092, w.y + Math.sin(f) * u * 0.092); g.stroke(); }
-      const th = a - s * 1.25; g.lineWidth = u * 0.027; g.beginPath(); g.moveTo(w.x, w.y); g.lineTo(w.x + Math.cos(th) * u * 0.08, w.y + Math.sin(th) * u * 0.08); g.stroke();
-    }
-    g.restore();
+    this.arms(g);
   }
   slamBall(t) { const f = smooth((t - this.ball.t) / this.ball.dur), h = this.hand(), q = this.at(0, RIM, 0); return { x: lerp(h.x, q.x, f), y: lerp(h.y, q.y, f) }; }
 
-  flyer(g, t) {
-    const b = this.ball;
-    if (!['arc', 'net', 'loose'].includes(b.st) || this.depth(b.z) < 0.3) return;
-    const q = this.at(b.x, b.y, b.z);
-    let r = BALL * q.k;
-    if (b.from) { // out of your own hands, into the distance
-      const f = smooth((t - b.t) / 0.3); q.x = lerp(b.from.x, q.x, f); q.y = lerp(b.from.y, q.y, f); r = lerp(Math.min(this.W, this.H) * 0.075, r, f);
-    }
-    drawBall(g, q.x, q.y, r, t * 6);
-  }
-
   draw(g, t) {
+    if (this.session.phase === 'gate') return this.gate(g);
     const { W } = this, turn = clamp((t - this.turnAt) / TURN, 0, 1), since = t - this.slamAt, shake = since > 0 ? Math.exp(-since * 8) * 12 : 0;
     g.save();
     if (turn < 1) g.translate((1 - smooth(turn)) * W * 0.9, 0);  // the head coming round
     g.translate(Math.sin(t * 91) * shake, Math.cos(t * 77) * shake);
     this.room(g);
     if (turn < 1) { g.save(); g.translate(-W, 0); this.room(g); g.restore(); }
-    const inHoop = this.ball.st === 'net' || (this.ball.st === 'arc' && this.ball.z < 0.4), far = this.depth(this.ball.z ?? 0) > this.depth(this.opp.z);
+    const inHoop = this.ball.st === 'net' || (this.ball.st === 'arc' && this.ball.z < 0.4), far = this.depth(this.ball.x ?? 0, this.ball.z ?? 0) > this.depth(this.opp.x, this.opp.z);
     this.hoop(g, 'back', t);
-    if (inHoop) this.flyer(g, t);
+    if (inHoop) this.flyer(g, this.ball, t);
     this.hoop(g, 'front', t);
-    if (!inHoop && far) this.flyer(g, t);
+    if (!inHoop && far) this.flyer(g, this.ball, t);
     this.drawRival(g, t);
-    if (!inHoop && !far) this.flyer(g, t);
+    if (!inHoop && !far) this.flyer(g, this.ball, t);
     g.restore();
     this.drawHands(g, t);
     this.hud(g, t);
@@ -383,15 +315,14 @@ export class OneMode {
   }
 
   hud(g, t) {
-    const { W, H } = this, w = 262, clock = CLOCK - (t - this.clockAt), src = this.session.source;
+    const { W, H } = this, w = 262, clock = CLOCK - (t - this.clockAt);
     plate(g, 14, 14, w / 2, 104, C.clay, 8); plate(g, 14 + w / 2, 14, w / 2, 104, C.sun, 8);
     ['你', '對手'].forEach((n, i) => { const x = 14 + w * (0.25 + i * 0.5), fill = i ? C.ink : C.line; text(g, n, x, 33, 18, { fill, weight: 700 }); text(g, String(this.score[i]), x, 80, 68, { fill, font: NUM }); });
     drawClock(g, W, this.session.left);
     if (this.live && this.state === 'live') { plate(g, W / 2 + 74, 14, 58, 64, clock < 4 ? C.clay : C.night, 8); text(g, String(Math.max(0, Math.ceil(clock))), W / 2 + 103, 49, 44, { font: NUM }); }
     // yourself, small, to see that the camera still has all of you
-    const pw = Math.min(W * 0.17, 190), k = pw / W, ph = H * k, px = W - 14 - pw;
-    plate(g, px - 4, 10, pw + 8, ph + 8, C.night, 8);
-    g.save(); g.beginPath(); g.rect(px, 14, pw, ph); g.clip(); g.translate(px, 14); g.scale(k, k); src.drawScene(g); g.restore();
+    const pw = Math.min(W * 0.17, 190);
+    this.mirror(g, W - 14 - pw, 14, pw);
     const n = this.note;
     if (n && t - n.t < 1.5) {
       g.globalAlpha = clamp((1.5 - (t - n.t)) * 4, 0, 1);
