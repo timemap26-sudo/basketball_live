@@ -65,6 +65,7 @@ function renderSetup() {
   $('setupBody').innerHTML = html;
   const real = (open === 'pk' ? set.pk : set.hoop) === 'real' && open !== 'dunk';
   $('demo').hidden = real;
+  $('stageTip').hidden = real;
 }
 $('setupBody').addEventListener('click', (e) => {
   const b = e.target.closest('button');
