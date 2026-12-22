@@ -164,20 +164,20 @@ export class Session {
   async finish() {
     const file = await this.rec?.stop().catch(() => null);
     this.rec = null;
-    this.stop();
-    this.onEnd?.(this.mode.summary(), file ?? null);
+    this.stop(true);
+    this.onEnd?.(this.mode.summary(), file ?? null); // the camera now belongs to whoever listens
   }
 
   /** The player pressed 結束: keep what has been played so far. */
   quit() { if (!this.reported) { this.reported = true; this.finish(); } }
 
-  stop() {
+  stop(keepSource = false) {
     this.dead = true;
     cancelAnimationFrame(this.raf);
     removeEventListener('resize', this.resize);
     this.lock?.release().catch(() => {});
     this.rec?.stop().catch(() => {});
-    this.source.close();
+    if (!keepSource) this.source.close();
   }
 }
 

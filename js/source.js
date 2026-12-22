@@ -130,6 +130,8 @@ export class CameraSource {
   }
 
   layout(W, H) { this.W = W; this.H = H; }
+  /** Is the camera still open and giving pictures? */
+  get running() { return this.stream?.getVideoTracks()[0]?.readyState === 'live'; }
 
   /** Cover-fit of the camera picture on the stage. */
   get fit() {

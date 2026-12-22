@@ -10,9 +10,10 @@ import { DUNKS } from './logic/dunk.js';
 import { DISTANCES, LEVELS } from './logic/shot.js';
 import { dunkScene, SCENE_TIME } from './dunkscene.js';
 import { clamp } from './logic/geometry.js';
+import { RaiseDetector } from './logic/raise.js';
 import { rgbToHsv } from './logic/hoop.js';
 import { C } from './draw.js';
-import { unlock, sound } from './audio.js';
+import { unlock, sound, play } from './audio.js';
 import { saveVideo, Recorder } from './recorder.js';
 import { load, save } from './store.js';
 
@@ -28,6 +29,7 @@ sound.on = set.sound;
 let open = null, session = null, file = null, ticket = 0, calib = null;
 
 function show(id) {
+  if (id !== 'result') stopWaiting()?.close();
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   scrollTo(0, 0);
 }
@@ -125,13 +127,16 @@ let lastDemo = false;
 async function begin(demo) {
   unlock();
   lastDemo = demo;
-  const p = plan(), me = ++ticket, source = demo ? new SimSource() : new CameraSource();
+  // Playing again keeps the camera that is still open.
+  const kept = stopWaiting(), use = kept && !demo && kept.running;
+  if (kept && !use) kept.close();
+  const p = plan(), me = ++ticket, source = demo ? new SimSource() : use ? kept : new CameraSource();
   clearVideo();
   show('play');
   for (const id of ['skip', 'manual', 'calib', 'ring', 'mute']) $(id).hidden = true;
   $('quit').hidden = false;
   try {
-    await source.open(p.facing);
+    if (!use) await source.open(p.facing);
     if (me !== ticket) return source.close();
     if (!demo && p.players) {
       $('loading').hidden = false;
@@ -154,7 +159,13 @@ async function begin(demo) {
   session = new Session({
     canvas: $('stage'), source, mode, config: { seconds: p.seconds, record: set.record && !demo, turns: p.turns, names: p.names },
     onPhase: (ph) => { $('skip').hidden = ph !== 'gate' && ph !== 'swap'; $('manual').hidden = !(p.real && ph === 'play'); },
-    onEnd: (sum, video) => { session = null; if (me === ticket) finish(sum, video, demo); },
+    onEnd: (sum, video) => {
+      const away = session?.away;
+      session = null;
+      if (me !== ticket) return source.close();
+      finish(sum, video, demo);
+      if (demo || !p.players || away || document.hidden) source.close(); else waitForHands(source);
+    },
   });
   session.start();
 }
@@ -183,7 +194,13 @@ $('plus').onclick = () => session?.mode.count(true);
 $('miss').onclick = () => session?.mode.count(false);
 $('undo').onclick = () => session?.mode.undo();
 // Leaving the app stops the camera on iPadOS, so finish the game with what was scored.
-document.addEventListener('visibilitychange', () => { if (document.hidden && session?.source.live) session.phase === 'play' ? session.quit() : $('quit').click(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  stopWaiting()?.close();
+  if (!session?.source.live) return;
+  session.away = true;
+  session.phase === 'play' ? session.quit() : $('quit').click();
+});
 
 // ---------- marking the real rim ----------
 function calibrateRim(source, me) {
@@ -279,6 +296,45 @@ function finish(sum, video, demo) {
   show('result');
 }
 $('saveVideo').onclick = () => file && saveVideo(file);
+
+// ---------- both hands up: play again ----------
+const WAIT_FOR = 180; // seconds before the camera is switched off
+let waiting = null;
+/** The camera stays on under the results, so nobody has to walk up to the iPad for another game. */
+function waitForHands(source) {
+  const w = waiting = { source, raf: 0 }, d = new RaiseDetector(), t0 = performance.now() / 1000, v = $('resVideo').querySelector('video');
+  let last = 0, begun = false;
+  navigator.wakeLock?.request('screen').then((l) => { if (waiting === w) w.lock = l; else l.release(); }).catch(() => {});
+  $('hands').hidden = false;
+  const paint = (f) => {
+    $('again').style.setProperty('--f', f);
+    $('hands').textContent = f > 0 ? '手舉著，馬上開始' : !d.ready && d.up ? '先把手放下，再舉起雙手' : '舉起雙手，就能再玩一次';
+  };
+  paint(0);
+  const look = () => {
+    w.raf = requestAnimationFrame(look);
+    const t = performance.now() / 1000;
+    if (t - t0 > WAIT_FOR || !source.running) return stopWaiting()?.close();
+    if (t - last < 0.08 || !source.poll(t)) return;
+    last = t;
+    const f = d.update(v.paused ? source.poses : [], t); // not while someone watches the recording
+    if (f > 0 && !begun) play('beep');
+    begun = f > 0;
+    paint(f);
+    if (f >= 1) { play('go'); begin(false); }
+  };
+  w.raf = requestAnimationFrame(look);
+}
+/** Stop looking, and hand over the camera, still open. */
+function stopWaiting() {
+  const w = waiting;
+  waiting = null;
+  if (!w) return null;
+  cancelAnimationFrame(w.raf);
+  w.lock?.release().catch(() => {});
+  $('hands').hidden = true; $('again').style.setProperty('--f', 0);
+  return w.source;
+}
 
 // ---------- puppets on the menu ----------
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
