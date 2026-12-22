@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ShotDetector, calibrate, resolveShot, formScore } from '../js/logic/shot.js';
+import { DunkDetector, judge, DUNKS } from '../js/logic/dunk.js';
+import { HoopTracker, GRID, SPAN } from '../js/logic/hoop.js';
+import { MOVES, MOVE_TIME, SHOT_TIME, pose, shotMove } from '../js/logic/moves.js';
+
+const place = { x: 500, y: 500, T: 150 };
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2;
+const jitter = (p, px) => p.map((q) => ({ ...q, x: q.x + rnd() * px, y: q.y + rnd() * px }));
+
+function shoot(det, t0, fps, power, lean = 0, noise = 0) {
+  const out = [];
+  for (let t = 0; t < SHOT_TIME; t += 1 / fps) {
+    const e = det.update(jitter(pose(shotMove(t, power, lean), place), noise), t0 + t);
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+for (const fps of [15, 24, 30, 60]) {
+  test(`one release per jump shot at ${fps} fps, with tracking noise`, () => {
+    const d = new ShotDetector();
+    for (let i = 0; i < 6; i++) {
+      const ev = shoot(d, i * SHOT_TIME, fps, 1, 0, 3);
+      assert.deepEqual(ev.map((e) => e.type), ['release', 'follow'], `shot ${i}`);
+      assert.equal(ev[0].hand, 'R');
+      assert.equal(ev[1].held, true);
+    }
+  });
+}
+
+test('power and direction decide the shot', () => {
+  const d = new ShotDetector();
+  let n = 0;
+  const go = (p, l) => shoot(d, SHOT_TIME * n++, 30, p, l)[0];
+  const ref = calibrate(go(1));
+  assert.equal(resolveShot(go(1), ref, 'mid', 'hard').made, true);
+  assert.equal(resolveShot(go(0.55), ref, 'mid', 'normal').reason, 'short');
+  assert.equal(resolveShot(go(1.7), ref, 'near', 'normal').reason, 'long');
+  assert.equal(resolveShot(go(1, 0.5), ref, 'mid', 'normal').reason, 'right');
+  assert.equal(resolveShot(go(1, -0.7), ref, 'mid', 'normal').reason, 'left');
+});
+
+test('standing still, waving low, or raising a hand slowly is not a shot', () => {
+  const d = new ShotDetector();
+  for (let t = 0; t < 6; t += 1 / 30) {
+    const slow = -1.1 * Math.min(1, t / 5);
+    assert.equal(d.update(jitter(pose({ R: [0.1, slow] }, place), 2), t), null);
+  }
+});
+
+test('form score names the missing habit', () => {
+  const good = { elbow: 170, knee: 130, lean: 3 };
+  assert.equal(formScore(good, true).score, 100);
+  assert.equal(formScore({ ...good, knee: 178 }, true).tip, '膝蓋先蹲再出手');
+  assert.equal(formScore(good, false).score, 75);
+});
+
+for (const kind of Object.keys(DUNKS)) for (const fps of [15, 24, 30, 60]) {
+  test(`dunk "${kind}" is recognised at ${fps} fps`, () => {
+    const d = new DunkDetector();
+    const got = [];
+    for (let i = 0; i < 4; i++) for (let t = 0; t < MOVE_TIME; t += 1 / fps) {
+      const e = d.update(jitter(pose(MOVES[kind](t), place), 3), i * MOVE_TIME + t);
+      if (e?.type === 'result') got.push(e.kind);
+    }
+    assert.deepEqual(got, Array(4).fill(kind));
+  });
+}
+
+test('a jump with the hands down, or a shot follow-through, is not a dunk', () => {
+  const d = new DunkDetector();
+  for (let t = 0; t < 5; t += 1 / 30) {
+    const lift = Math.max(0, Math.sin(t * 3)) * 0.4;
+    assert.notEqual(d.update(pose({ lift }, place), t)?.type, 'result');
+  }
+});
+
+test('judges: 30 to 50, harder dunks earn more', () => {
+  const at = (kind) => judge({ kind, height: 0.4, power: 5 }).total;
+  assert.ok(at('one') < at('tomahawk') && at('tomahawk') < at('legs'));
+  assert.equal(judge({ kind: 'legs', height: 1, power: 9 }).total, 50);
+});
+
+// --- real hoop: paint a ball over a static scene that has an orange rim in it
+function frame(ball, r = 0.265) {
+  const px = new Uint8ClampedArray(GRID * GRID * 4);
+  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
+    const u = (x + 0.5) * SPAN / GRID - SPAN / 2, v = (y + 0.5) * SPAN / GRID - SPAN / 2;
+    let c = [150, 155, 160];
+    if (Math.abs(u) < 0.5 && Math.abs(v) < 0.05) c = [220, 90, 40];
+    if (ball && Math.hypot(u - ball.u, v - ball.v) < r) c = [205, 105, 45];
+    const i = (y * GRID + x) * 4, n = rnd() * 5;
+    px[i] = c[0] + n; px[i + 1] = c[1] + n; px[i + 2] = c[2] + n; px[i + 3] = 255;
+  }
+  return px;
+}
+function run(path, fps = 30, sec = 4) {
+  const h = new HoopTracker(), out = [];
+  for (let t = 0; t < sec; t += 1 / fps) { const e = h.update(frame(t < 0.3 ? null : path(t - 0.3)), t); if (e) out.push(e.type); }
+  return out;
+}
+const arc = (land) => (t) => { const u = -3 + (land + 3) * t, v = 1.5 - 7.5 * t + 6 * t * t; return { u, v }; };
+
+test('real hoop: through the rim counts once', () => {
+  for (const land of [-0.2, 0, 0.2]) for (const fps of [24, 30, 60]) assert.deepEqual(run(arc(land), fps), ['made'], `${land} ${fps}`);
+});
+test('real hoop: wide, and off the rim, are misses', () => {
+  assert.deepEqual(run(arc(1.1)), ['miss']);
+  const rimOut = (t) => (t < 0.93 ? arc(-0.45)(t) : { u: -0.55 - (t - 0.93) * 2.2, v: -0.3 - 2 * (t - 0.93) + 6 * (t - 0.93) ** 2 });
+  assert.deepEqual(run(rimOut), ['miss']);
+});
+test('real hoop: dribbling under the basket is ignored', () => {
+  assert.deepEqual(run((t) => ({ u: 0.3, v: 1.4 + Math.abs(Math.sin(t * 6)) })), []);
+});

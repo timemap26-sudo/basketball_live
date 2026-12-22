@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>籃球開練</title>
+<meta name="description" content="用 iPad 鏡頭練投籃、和人 PK、玩各種灌籃。">
+<meta name="theme-color" content="#c4472f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="籃球開練">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main id="home" class="screen">
+  <canvas id="hero" aria-hidden="true"></canvas>
+  <div class="menu">
+    <h1>籃球開練</h1>
+    <p class="lead">架好 iPad，站到鏡頭前就能上場。</p>
+    <button class="zone sun" data-open="shoot"><b>投籃練習</b><span>對著虛擬或真實籃框投，看命中率和姿勢</span></button>
+    <button class="zone blue" data-open="pk"><b>和人 PK</b><span>兩人同框搶分、輪流投，或比灌籃</span></button>
+    <button class="zone night" data-open="dunk"><b>各種灌籃</b><span>戰斧、大風車、360、胯下換手</span></button>
+    <p id="records" class="small"></p>
+  </div>
+</main>
+
+<section id="setup" class="screen" hidden>
+  <header><button class="back" data-home>返回</button><h2 id="setupTitle"></h2></header>
+  <div id="setupBody"></div>
+  <footer>
+    <button id="demo" class="ghost">看示範（不開鏡頭）</button>
+    <button id="start" class="go">開始</button>
+  </footer>
+  <p class="small">影像只在這台 iPad 上處理，不會上傳。灌籃和跳投前請清出前後左右約兩公尺的空間。</p>
+</section>
+
+<section id="play" class="screen" hidden>
+  <canvas id="stage"></canvas>
+  <div id="ring" hidden><i></i></div>
+  <div id="calib" class="bar" hidden>
+    <p id="calibMsg"></p>
+    <label>籃框寬度 <input id="ringSize" type="range" min="3" max="45" step="0.5"></label>
+    <button id="pickBall" class="ghost">選球的顏色</button>
+    <button id="calibOk" class="go">框好了</button>
+  </div>
+  <div id="manual" class="bar" hidden>
+    <button id="plus" class="go">補一球進</button><button id="miss" class="ghost">補一球沒進</button><button id="undo" class="ghost">復原</button>
+  </div>
+  <div class="side"><button id="skip" class="ghost">直接開始</button><button id="mute" class="ghost">關聲音</button><button id="quit" class="ghost">結束</button></div>
+  <div id="loading" role="status" hidden><p>準備動作辨識</p><div><i></i></div><small>第一次約 15 MB，之後可離線使用</small></div>
+</section>
+
+<section id="result" class="screen" hidden>
+  <h2 id="resTitle"></h2>
+  <div id="resBody"></div>
+  <figure id="resVideo" hidden><video controls playsinline></video><button id="saveVideo" class="go">儲存或分享影片</button></figure>
+  <footer><button class="ghost" data-home>回首頁</button><button id="again" class="go">再玩一次</button></footer>
+</section>
+
+<dialog id="oops"><h3></h3><p></p><form method="dialog"><button class="go">知道了</button></form></dialog>
+<noscript>這個 app 需要開啟 JavaScript。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
